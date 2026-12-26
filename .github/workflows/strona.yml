@@ -1,12 +1,11 @@
 # Buduje gre do przegladarki i wystawia ja na GitHub Pages.
-# Jednorazowo w ustawieniach repo: Settings, Pages, Source: GitHub Actions.
 name: strona
 on:
   push:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 env:
   CARGO_TERM_COLOR: never
 concurrency:
@@ -25,17 +24,14 @@ jobs:
           V=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | tail -1 | cut -d'"' -f2)
           cargo install wasm-bindgen-cli --version "$V" --locked --root target/narzedzia
           bash tools/web.sh
-      - uses: actions/upload-pages-artifact@v5
-        with: { path: target/web }
-  wystawienie:
-    needs: budowanie
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.strona.outputs.page_url }}
-    steps:
-      - id: strona
-        uses: actions/deploy-pages@v5
+      # Pages pokazuje galaz gh-pages. Ma zawsze jeden commit, zeby repo nie roslo od plikow .wasm.
+      - name: Wystawienie
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd target/web
+          touch .nojekyll
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Strona z ${GITHUB_SHA::7}"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" push -qf "https://github.com/$GITHUB_REPOSITORY.git" gh-pages
