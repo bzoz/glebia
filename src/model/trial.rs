@@ -82,6 +82,9 @@ pub struct Flight {
     pub air: f64,
 }
 
+/// Po ilu sekundach od pierwszego pekniecia woda zgniata przedzial odlegly o tyle grodzi: pekaja one jedna po drugiej.
+pub fn ruin(apart: usize) -> f64 { 1.5 * apart as f64 }
+
 /// Stan w chwili zgniecenia: potem okret tonie, wiec najwieksza glebokosc i przechyl nic juz nie mowia.
 #[derive(Clone, Copy, Debug)]
 pub struct Lost {
@@ -431,6 +434,7 @@ impl Trial {
             self.holds[i].hole = 4.0;
             self.say(Event::Crushed(i));
         }
+        for i in 0..self.holds.len() { if self.ruined(i).is_some() { self.holds[i].hole = 4.0 } }
         for (h, r) in self.holds.iter_mut().zip(&self.sheet.rooms) {
             let room = 0.6 * self.sheet.area * (r.bow - r.stern) * RHO;
             // Powietrze w przedziale spreza sie i hamuje wode.
@@ -439,6 +443,12 @@ impl Trial {
             let q = 0.6 * std::f64::consts::PI * h.hole * h.hole / 4.0 * (2.0 * over / RHO).sqrt() * RHO;
             h.water = (h.water + (q - if h.water > 0.0 { 0.03 } else { 0.0 }) * DT).clamp(0.0, room);
         }
+    }
+
+    /// Ile sekund temu zgniotlo ten przedzial.
+    pub fn ruined(&self, room: usize) -> Option<f64> {
+        let (first, lost) = (self.crushed?, self.lost?);
+        Some(self.time - lost.time - ruin(room.abs_diff(first))).filter(|a| *a >= 0.0)
     }
 
     /// Strumien przecieku w przedziale [m3/s].

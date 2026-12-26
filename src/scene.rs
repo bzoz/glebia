@@ -1,7 +1,7 @@
 //! Swiat z czastek pod proba: maska okretu i rakiet, zrodla gazu i wody, okno jadace za okretem.
 //! Czastki tylko pokazuja to, co policzyl model; niczego w nim nie zmieniaja.
 
-use crate::art::{Artist, Missile, Mood, Pose};
+use crate::art::{blackout, shake, Artist, Dent, Missile, Mood, Pose, COLLAPSE};
 use crate::draw::Eye;
 use crate::model::{trial::*, *};
 use crate::shape::{Shape, WALL};
@@ -38,6 +38,9 @@ pub struct Scene {
 
 /// Najszybszy ruch okretu przez wode swiata [m/s].
 pub const CRUISE: f64 = 7.0;
+
+/// Ile sekund minelo od zgniecenia.
+fn age(t: &Trial) -> Option<f64> { t.crushed.and(t.lost).map(|l| (t.time - l.time).max(0.0)) }
 
 /// Od ktorej glebokosci zaczyna sie okno swiata.
 fn roof(depth: f64) -> f64 { (-SKY).max(depth - OVER) }
@@ -132,7 +135,8 @@ impl Scene {
             self.wet = t.holds.iter().map(|q| q.water).collect();
         } else if by != [0, 0] { self.world.shift([by[0] as i32, by[1] as i32]) }
         self.paint(t, shape, step);
-        if step <= 0.0 { return }
+        // Swiat zrobiony w czasie pauzy potrzebuje jednego kroku, zeby bylo co pokazac.
+        if step <= 0.0 { if fresh { self.world.step(1.0 / 60.0) } return }
         self.events(t, shape);
         self.sources(t, shape, dt, step);
         self.world.step(step as f32);
@@ -154,8 +158,15 @@ impl Scene {
         let deck = q.ro + q.hump;
         let (tw, tl) = (t.sheet.tube[0], t.sheet.tube[1]);
         let mouth = |i: usize| match t.tubes[i] { TubeState::Ready => false, TubeState::Busy { left, .. } => left < 3.0, TubeState::Empty { .. } => true };
-        let hurt = t.crushed;
+        let dents = age(t).map_or(vec![], |a| Dent::all(&t.sheet, q, 1.0, t.crushed, a));
+        let before = age(t).map_or(vec![], |a| Dent::all(&t.sheet, q, 1.0, t.crushed, a - step));
+        let left = |list: &[Dent], x: f64, up: bool| list.iter().find(|d| d.holds(x)).map(|d| d.left(x, up));
         let kind = |x: f64, z: f64| -> i16 {
+            // Zgnieciony przedzial jest pelny: blachy, woda i to, co miedzy nimi.
+            if let Some(k) = left(&dents, x, z > 0.0) {
+                let edge = if z > 0.0 { q.top(x) } else { -q.bottom(x) } * k;
+                return if z.abs() < edge { silnik::FRAME } else { silnik::OPEN };
+            }
             for (i, at) in t.sheet.tubes.iter().enumerate() {
                 let d = (x - at).abs();
                 if d < tw / 2.0 + wall && z < deck && z > deck - tl - wall {
@@ -172,13 +183,10 @@ impl Scene {
                 let s = q.strong(x);
                 if z.abs() < s {
                     let edge = (s - z.abs()).min(q.half + q.r * 0.5 - x.abs());
-                    let room = t.sheet.rooms.iter().position(|r| x <= r.bow && x > r.stern);
-                    if hurt.is_some() && room == hurt { return silnik::OPEN }
                     if edge < wall { return silnik::STEEL }
                     if t.sheet.rooms.iter().any(|r| (x - r.bow).abs() < wall / 2.0 || (x - r.stern).abs() < wall / 2.0) { return silnik::STEEL }
                     return silnik::INTERIOR;
                 }
-                if hurt.is_some_and(|i| { let r = &t.sheet.rooms[i]; x < r.bow - 1.0 && x > r.stern + 1.0 }) { return silnik::OPEN }
                 return silnik::FRAME;
             }
             // Kiosk i stery sa waskie: w plaskim swiecie bylyby tamami, wiec woda je mija, a widac sam obraz.
@@ -192,7 +200,12 @@ impl Scene {
                 if m != silnik::OPEN {
                     // Kat rosnie dziobem w dol, a dziob jest po lewej.
                     let r = [p[0] - e.at[0], p[1] - e.at[1]];
-                    self.solids[(y * w + x) as usize] = Solid::new(m, 0, [v[0] + turn * r[1], v[1] - turn * r[0]]);
+                    // Sciany zgniatanego przedzialu ida ku osi.
+                    let sink = match left(&dents, lx, lz > 0.0) {
+                        Some(k) if step > 0.0 => (lz * (left(&before, lx, lz > 0.0).unwrap_or(1.0) / k.max(0.05) - 1.0) / step).clamp(-12.0, 12.0) as f32,
+                        _ => 0.0,
+                    };
+                    self.solids[(y * w + x) as usize] = Solid::new(m, 0, [v[0] + turn * r[1], v[1] - turn * r[0] + sink]);
                 }
             }
         }
@@ -226,15 +239,6 @@ impl Scene {
         for (_, what) in &t.events[self.seen.min(t.events.len())..] {
             match *what {
                 Event::Open(i) => self.world.burst(Burst { at: e.to(t.sheet.tubes[i], q.ro + q.hump + 0.3), half: [t.sheet.tube[0] as f32 * 0.6, 0.2], what: Mote::Bubble, count: 60, v: [0.0, -1.0], spread: 1.0 }),
-                Event::Crushed(i) => {
-                    let r = &t.sheet.rooms[i];
-                    let n = 7;
-                    for k in 0..n {
-                        let x = r.stern + (r.bow - r.stern) * (k as f64 + 0.5) / n as f64;
-                        self.world.burst(Burst { at: e.to(x, 0.0), half: [(r.bow - r.stern) as f32 / n as f32 / 2.0, q.r as f32 * 0.9], what: Mote::Debris, count: 140, v: [0.0; 2], spread: 9.0 });
-                    }
-                    self.world.blast(Blast { at: e.to((r.bow + r.stern) / 2.0, 0.0), r: 1.5, bar: 12.0, debris: 120, sparks: 260 });
-                }
                 Event::Ended(i, Fate::Broke) => self.world.blast(Blast { at: e.to(t.sheet.tubes[i], q.ro + q.hump), r: 1.0, bar: 15.0, debris: 160, sparks: 300 }),
                 Event::Ignited(i) => if let Some(f) = t.flights.iter().rev().find(|f| f.tube == i) {
                     let e = self.missile(f);
@@ -246,8 +250,62 @@ impl Scene {
         self.seen = t.events.len();
     }
 
+    /// Zgniecenie: odlamki i babel przy pierwszym pekaniu, blysk, gdy sciany sie spotkaja, a potem powietrze z gasnacych przedzialow.
+    fn ruin(&mut self, t: &Trial, q: &Shape, dt: f64, step: f64) {
+        let e = self.eye(t);
+        let Some((i, a)) = t.crushed.zip(age(t)) else { return self.leaks(t, q) };
+        for d in Dent::all(&t.sheet, q, 1.0, t.crushed, a) { if let Some(a) = t.ruined(d.room) { self.burst(t, q, &d, a, dt, step) } }
+        // Gdy w przedziale gasnie swiatlo, ucieka z niego powietrze, az i jego zgniecie.
+        for (j, r) in t.sheet.rooms.iter().enumerate() {
+            let left = a - blackout(j.abs_diff(i)) - 0.3;
+            if t.ruined(j).is_some() || !(0.0..3.0).contains(&left) { continue }
+            let x = if j < i { r.stern + 1.0 } else { r.bow - 1.0 };
+            self.world.add(Source { at: e.to(x, q.top(x) + 0.5), half: [0.5, 0.3], matter: Matter::Air, rate: (5.0 * (1.0 - left / 3.0) * dt / step) as f32, v: [0.0, -5.0], temp: 15.0 });
+            self.world.burst(Burst { at: e.to(x, q.top(x) + 0.4), half: [0.6, 0.2], what: Mote::Bubble, count: 3, v: [0.0, -2.5], spread: 1.0 });
+        }
+    }
+    /// Jeden przedzial, `a` sekund po zgnieceniu.
+    fn burst(&mut self, t: &Trial, q: &Shape, d: &Dent, a: f64, dt: f64, step: f64) {
+        let (e, i) = (self.eye(t), d.room);
+        let Some(r) = t.sheet.rooms.get(i) else { return };
+        let (long, mid) = (r.bow - r.stern, (r.bow + r.stern) / 2.0);
+        let now = |x: f64| a >= x && a - dt < x;
+        let wide = |x: f64| r.stern + long * x;
+        let n = (long / 2.5).ceil().max(3.0) as usize;
+        let strip = (long / n as f64 / 2.0) as f32;
+        for k in 0..n {
+            let x = wide((k as f64 + 0.5) / n as f64);
+            let away = ((k as f64 + 0.5) / n as f64 * 2.0 - 1.0).abs();
+            let (top, low) = (q.top(x) * d.left(x, true), q.bottom(x) * d.left(x, false));
+            // Poszycie peka od srodka ku grodziom.
+            if now(0.02 + 0.30 * away) {
+                for (z, v) in [(top, [0.0, -6.0]), (low, [0.0, 3.0])] {
+                    self.world.burst(Burst { at: e.to(x, z), half: [strip, 0.4], what: Mote::Debris, count: 36, v, spread: 5.0 });
+                    self.world.burst(Burst { at: e.to(x, z), half: [strip, 0.5], what: Mote::Bubble, count: 60, v: [0.0, -3.0], spread: 4.0 });
+                }
+            }
+            if now(0.45 + 0.20 * away) { self.world.burst(Burst { at: e.to(x, top + 0.4), half: [strip, 0.4], what: Mote::Debris, count: 60, v: [0.0, -20.0], spread: 9.0 }) }
+            // Cale powietrze przedzialu wychodzi gora: najpierw duzo, potem strugi z rozdarc.
+            let out = if a < 0.35 { 0.0 } else { (long * q.r * 3.5) * (-(a - 0.35) / 0.8).exp() / 0.8 + if k % 2 == 0 { 0.7 * (-a / 9.0).exp() * n as f64 } else { 0.0 } } / n as f64;
+            if out > 0.04 { self.world.add(Source { at: e.to(x, top + 0.8), half: [strip * 0.8, 0.5], matter: Matter::Air, rate: (out * dt / step).min(120.0) as f32, v: [0.0, -5.0 - 13.0 * (-(a - 0.35) / 0.9).exp() as f32], temp: 30.0 }) }
+            if a > 0.3 && a < 9.0 { self.world.burst(Burst { at: e.to(x, top + 0.5), half: [strip, 0.2], what: Mote::Bubble, count: if a < COLLAPSE as f64 { 14 } else if (a * 20.0) as usize % n == k { 5 } else { 0 }, v: [0.0, -3.0], spread: 1.6 }) }
+        }
+        if now(0.42) { self.world.blast(Blast { at: e.to(mid, 0.0), r: 1.3, bar: 9.0, debris: 90, sparks: 320 }) }
+    }
+    /// Przed zgnieceniem: krople ze strumieni przy grodziach.
+    fn leaks(&mut self, t: &Trial, q: &Shape) {
+        let strain = t.depth / t.sheet.crush;
+        let Some(d) = Dent::of(&t.sheet, q, strain, None, 0.0).filter(|_| strain > 0.9) else { return };
+        let e = self.eye(t);
+        let hard = ((strain - 0.9) / 0.1).clamp(0.0, 1.0);
+        for (x, way) in [(d.bow - 0.7, 1.0), (d.stern + 0.7, -1.0)] {
+            self.world.burst(Burst { at: e.to(x, q.r * 0.2), half: [0.2, q.r as f32 * 0.5], what: Mote::Drop, count: 1 + (2.0 * hard) as u32, v: [way * (4.0 + 5.0 * hard) as f32, -1.0], spread: 1.5 });
+        }
+    }
+
     fn sources(&mut self, t: &Trial, q: &Shape, dt: f64, step: f64) {
         let e = self.eye(t);
+        self.ruin(t, q, dt, step);
         let thick = q.ro * 1.6;
         // Balast: m3/s na metr grubosci przekroju, po polowie na dziobie i rufie.
         let tanks = [q.half + q.bow * 0.35, -q.half - q.stern * 0.2];
@@ -323,6 +381,8 @@ impl Scene {
             loaded: (0..t.tubes.len()).map(|i| !matches!(t.tubes[i], TubeState::Empty { .. }) && t.lift(i).is_none()).collect(),
             power: (0.15 + 0.85 * t.v / t.sheet.speed.max(0.1)) as f32,
             screw: self.spin,
+            strain: (t.depth / t.sheet.crush) as f32,
+            age: age(t).unwrap_or(0.0) as f32,
             alarm: t.holds.iter().any(|q| q.hole > 0.0),
             crushed: t.crushed.map(|i| i as u32),
         };
@@ -331,10 +391,13 @@ impl Scene {
             let e = self.missile(f);
             (Eye { at: e.to(0.0, -long / 2.0), ..e }, if matches!(f.phase, Phase::Burn { .. }) { 1.0 } else { 0.0 })
         }).filter(|(e, _)| e.at[1] > -30.0).map(|(e, burning)| Missile { pose: pose(e), burning }).collect();
-        let boat = self.eye(t);
+        // Drzy tylko obraz: maska stoi, zeby nie poruszac wody.
+        let jolt = shake(t.time, t.depth / t.sheet.crush, age(t));
+        let mut boat = self.eye(t);
+        for i in 0..2 { boat.at[i] += jolt[i] as f32 }
         shots.extend((0..t.tubes.len()).filter_map(|i| t.lift(i).map(|z| Missile { pose: pose(Eye { at: boat.to(t.sheet.tubes[i], z), ..boat }), burning: 0.0 })));
         self.artist.flood = t.flooded() as f32;
-        let art = self.artist.draw(&t.project, &t.sheet, q, &pose(self.eye(t)), &mood, &shots);
+        let art = self.artist.draw(&t.project, &t.sheet, q, &pose(boat), &mood, &shots);
         self.world.set_art(art);
         // Gesto wiszace lampy dziela sie jasnoscia, zeby kajuty nie byly przepalone.
         let lamps = self.artist.lamps();

@@ -252,7 +252,7 @@ Komórka cząstek to ok. 0,25 m, a okno symulacji jedzie z kamerą. Morze poza o
 | Woda w pustej wyrzutni | Woda spada do rury, wypiera powietrze, wychodzi wielki bąbel |
 | Prędkość i kawitacja | Bąble za śrubą dopiero po przekroczeniu progu, coraz gęstsze |
 | Przeciek | Strumień o prędkości √(2gh): na 200 m tnie jak nóż i rozpyla się o przeciwną ścianę; woda zbiera się na dole przedziału i przelewa przy przechyle |
-| Zgniecenie | Od najsłabszego przedziału: wgniecenie, błysk rozgrzanego powietrza, bąbel, który się zapada i odbija, odłamki, olej i powietrze idące ku górze |
+| Zgniecenie | Od najsłabszego przedziału: wgniecenie, błysk rozgrzanego powietrza, bąbel, który się zapada i odbija, odłamki, olej i powietrze idące ku górze. Kolejne przedziały zgniata co 1,5 s, licząc od pierwszego, aż do obu końców okrętu |
 | Fala i lód | Powierzchnia z komórek, kra pęka na kawałki, które pływają |
 
 Ruch powierzchni daje model fali (4.7), a silnik dokłada rozbryzgi. Cząstki dostają prędkość wody z modelu, więc fala i prąd wyglądają tak, jak działają na rakietę.
@@ -606,6 +606,21 @@ D 10 m, L_c 77 m, stal B 30 mm, bez odstępu, 6 grodzi, 16 suchych rur ze Szczup
 | Maszynownia zwykła, 11,7 MW | 11,5 | 542 | −32,7 |
 
 Do tego poszycie 869, grodzie 148, osprzęt 1262, kadłub lekki 283, sonar 100, bateria 100, butle 26. Z 80 t wody w kompensacji zostaje 801 t ołowiu ze środkiem 23,8 m przed środkiem kadłuba, a BG wychodzi 0,64 m [W]. Do suchej salwy woda w kompensacji musi mieć co najmniej 16 × 7,6 = 122 t, więc ołowiu jest wtedy ok. 760 t.
+
+### Samouczki
+
+Krótkie, osobne od zadań i zawsze dostępne nad ich listą (`src/screens/lesson.rs`). Nie blokują zadań i nie dają medali.
+
+- Gracz dostaje pożyczony okręt i spokojne morze. Jego projekt, zadanie i próba czekają z boku i wracają po samouczku.
+- Jeden krok to jedna czynność. Krok kończy się sam, gdy gracz ją zrobi; „Dalej” jest tylko tam, gdzie wystarczy przeczytać.
+- Ramka pokazuje właściwy przycisk. Gdy jest on poza widoczną częścią panelu, strzałka mówi, w którą stronę przewinąć.
+- Zepsuta próba nie kończy samouczka: karta prosi o „Od nowa” i wraca do pierwszego kroku w morzu.
+
+| Samouczek | Czego uczy |
+|---|---|
+| Zanurz się i wróć | głębokość, przewijanie, wskaźniki z rachunkiem, start z windy |
+| Wzmocnij kadłub | części okrętu, poszycie, równoważenie ołowiem, próba głębokości |
+| Strzał spod wody | głębokość pokrywy, zapas powietrza, wyrzut i zapłon nad falą |
 
 ---
 

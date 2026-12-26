@@ -168,6 +168,9 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
 fn face(c: vec2i) -> vec2f { if (!inside(c)) { return vec2f(0.0); } return uv[at(c)]; }
 fn cf(c: vec2i) -> vec2f { if (!inside(c)) { return vec2f(0.0); } return coef[at(c)].xy; }
 
+// Cisnienie wody tuz nad gorna krawedzia okna, gdy lustro jest wyzej.
+fn over() -> f32 { return max(-0.5 - env.level, 0.0) * env.g * env.dt; }
+
 // --- prawa strona ---
 struct Fix { d: f32, chi: f32, at: f32 };   // przyrost objetosci d - chi * (q - at)
 @compute @workgroup_size(8, 8)
@@ -226,7 +229,8 @@ fn balance(@builtin(global_invocation_id) id: vec3u) {
     }
     // Otwarte brzegi: gora i boki nad morzem.
     if (c.y == 0) {
-        if (env.level < 0.0) { chi += 2.0; rhs += 2.0 * (-env.level) * env.g * env.dt; }
+        // Nad oknem jest dalej morze: sasiad z gory ma jego cisnienie, a nie zero.
+        if (env.level < 0.0) { rhs += own.y * over(); }
         else if (f < 0.5) { chi += 2.0 / env.ratio; }
     } else if ((c.x == 0 || c.x == env.w - 1) && f < 0.5 && f32(c.y) < env.level + 8.0 / env.unit) { chi += 2.0 / env.ratio; }
     let diag = own.x + own.y + cr + cb + chi;
@@ -256,7 +260,8 @@ fn project(@builtin(global_invocation_id) id: vec3u) {
     if (!inside(c)) { return; }
     let i = at(c);
     let k = coef[i].xy;
-    uv[i] -= k * vec2f(q[i] - qat(c - vec2i(1, 0)), q[i] - qat(c - vec2i(0, 1)));
+    let top = select(qat(c - vec2i(0, 1)), over(), c.y == 0);
+    uv[i] -= k * vec2f(q[i] - qat(c - vec2i(1, 0)), q[i] - top);
 }
 // Predkosc w srodkach oczek do rysowania i dla ozdob.
 @compute @workgroup_size(8, 8)

@@ -2,7 +2,7 @@
 
 use crate::model::{boat::{Owner, Sheet}, order::{self, Progress}, *};
 use crate::paint::{alpha, Frame, Paint, Press, Weight::*};
-use crate::screens::{design, orders, rocket, trial};
+use crate::screens::{design, lesson, orders, rocket, trial};
 use crate::scene::Scene;
 use crate::shape::Shape;
 use crate::ui::*;
@@ -52,6 +52,10 @@ pub struct App {
     pub earned: bool,
     /// Zamowienie, ktore jest juz zapamietane.
     kept: Option<usize>,
+    /// Trwajacy samouczek, ktore sa juz zrobione i czy trzeba to zapisac.
+    pub lesson: Option<lesson::Run>,
+    pub learned: [bool; lesson::ALL.len()],
+    taught: bool,
     /// Krotki komunikat i ile jeszcze ma byc widoczny.
     pub toast: Option<(String, f32)>,
 }
@@ -65,15 +69,24 @@ impl App {
         App {
             paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: (0.0, 0), flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Orders,
             shape: Shape::of(&project, &sheet), sheet, settled: project.clone(), project, undo: vec![], redo: vec![],
-            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, kept: None, toast: None,
+            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, kept: None, lesson: None, learned: Default::default(), taught: false, toast: None,
         }
     }
     pub fn open(&mut self, p: Project) { self.undo.push(self.settled.clone()); self.project = p; self.settled = self.project.clone(); self.refresh(); self.design.chosen = None }
+    /// Podmienia projekt na czas samouczka; nie zostawia sladu w cofaniu.
+    pub fn lend(&mut self, p: Project) { self.project = p; self.settled = self.project.clone(); self.refresh(); self.design = Default::default() }
+    pub fn learn(&mut self, i: usize) { self.taught |= !self.learned[i]; self.learned[i] = true }
+    /// Zrobione samouczki do zapamietania, jezeli przybyl nowy.
+    pub fn store_lessons(&mut self) -> Option<String> {
+        std::mem::take(&mut self.taught).then(|| lesson::ALL.iter().zip(self.learned).filter(|q| q.1).map(|q| q.0.id).collect::<Vec<_>>().join(" "))
+    }
+    pub fn restore_lessons(&mut self, t: &str) { for id in t.split_whitespace() { if let Some(i) = lesson::ALL.iter().position(|l| l.id == id) { self.learned[i] = true } } }
     pub fn refresh(&mut self) { self.sheet = self.project.sheet(); self.shape = Shape::of(&self.project, &self.sheet) }
     pub fn say(&mut self, t: impl Into<String>) { self.toast = Some((t.into(), 5.0)) }
     /// Projekt do zapamietania, jezeli zmienil sie od ostatniego pytania.
     pub fn store(&mut self) -> Option<String> {
-        if self.held.is_some() || self.saved.as_ref() == Some(&self.settled) { return None }
+        // Okret z samouczka jest pozyczony, a wlasny gracza jest juz zapisany.
+        if self.lesson.is_some() || self.held.is_some() || self.saved.as_ref() == Some(&self.settled) { return None }
         self.saved = Some(self.settled.clone());
         serde_json::to_string(&self.settled).ok()
     }
@@ -88,7 +101,7 @@ impl App {
     pub fn store_progress(&mut self) -> Option<String> { std::mem::take(&mut self.earned).then(|| self.progress.text()) }
     /// Nazwa zaczetego zamowienia, jezeli gracz je zmienil. Pusta oznacza swobodna probe.
     pub fn store_order(&mut self) -> Option<&'static str> {
-        if self.kept == self.order { return None }
+        if self.lesson.is_some() || self.kept == self.order { return None }
         self.kept = self.order;
         Some(self.order.map_or("", |i| order::ALL[i].id))
     }
@@ -106,8 +119,9 @@ impl App {
             if p > b { self.say(format!("Okręt kosztuje {} mln, a budżet to {} mln.", num(p, 0), num(b, 0))) }
         }
     }
-    pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
+    pub fn can_undo(&self) -> bool { self.lesson.is_none() && !self.undo.is_empty() }
     pub fn swap(&mut self, back: bool) {
+        if self.lesson.is_some() { return }
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(p) = from.pop() else { return };
         to.push(std::mem::replace(&mut self.project, p));
@@ -144,6 +158,8 @@ impl App {
         match name {
             "gotowiec" => self.open(match rest { "pierwszy" => Project::first(), "fala" => Project::under(), _ => Project::sixteen() }),
             "zadanie" => { let i: usize = rest.parse().unwrap(); self.open(order::ALL[i].starter()); self.take(Some(i)) }
+            "samouczek" => lesson::start(self, rest.parse().unwrap()),
+            "krok" => { let n = rest.parse().unwrap(); self.lesson.as_mut().expect("samouczek").step = n }
             "schemat" => self.real = false,
             "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
             "ziarno" => self.grain = rest.parse().unwrap(),
@@ -161,6 +177,8 @@ impl App {
 
         if !input.left { self.held = None; self.scroll.free() }
         let (s, small) = measure(w, h, self.dpi);
+        // Pod karta samouczka nic nie reaguje.
+        let under = self.lesson.as_ref().is_some_and(|r| inside(r.card, input.mouse));
         if input.ctrl && input.key(Key::Z) { self.swap(!input.shift) }
         if input.ctrl && input.key(Key::Y) { self.swap(false) }
         // Ekran wypozycza czcionke i trzymany suwak na czas klatki.
@@ -169,7 +187,7 @@ impl App {
         let mut scroll = std::mem::take(&mut self.scroll);
         let mut held = self.held;
         let l = if matches!(self.tab, Tab::Trial | Tab::Orders) { NIGHT } else { SHEET };
-        let mut u = Ui { p: &mut paint, i: input, s, l, held: &mut held, busy: false, marks: vec![], scroll: &mut scroll, room: None, small, mute: false };
+        let mut u = Ui { p: &mut paint, i: input, s, l, held: &mut held, busy: under, marks: vec![], rooms: vec![], scroll: &mut scroll, room: None, small, mute: under };
         match self.tab {
             Tab::Orders => orders::show(self, &mut u, w, h),
             Tab::Design => design::show(self, &mut u, w, h),
@@ -178,6 +196,8 @@ impl App {
         }
         self.bar(&mut u, w, h);
         if self.tab == Tab::Trial { trial::clock(self, &mut u, w, h) }
+        u.mute = false;
+        lesson::show(self, &mut u, w, h, dt);
         if let Some((t, left)) = &mut self.toast {
             *left -= dt;
             let k = left.min(1.0).max(0.0);
@@ -193,8 +213,8 @@ impl App {
         self.paint = Some(paint);
         self.held = held;
         if self.held.is_none() && !input.left && self.project != self.settled {
-            self.undo.push(std::mem::replace(&mut self.settled, self.project.clone()));
-            self.redo.clear();
+            let was = std::mem::replace(&mut self.settled, self.project.clone());
+            if self.lesson.is_none() { self.undo.push(was); self.redo.clear() }
         }
         Frame { screen: [w, h], zoom: 1.0, time: self.time, white: 1.0, ..Default::default() }
     }
@@ -225,7 +245,7 @@ impl App {
                 let why = self.sheet.notes.iter().find(|n| n.block).unwrap().text.clone();
                 return self.say(why);
             }
-            if self.trial.as_ref().is_none_or(|v| v.t.project != self.project) { self.trial = Some(trial::View::new(&self.project, self.order)) }
+            if self.trial.as_ref().is_none_or(|v| v.t.project != self.project) { let mut v = trial::View::new(&self.project, self.order); if self.lesson.is_some() { v.t.sea = lesson::SEA } self.trial = Some(v) }
         }
         self.tab = t;
     }

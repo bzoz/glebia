@@ -2,7 +2,7 @@
 //! Okret powstaje w swoich pikselach (u ku rufie, v w dol), wiec przy ruchu i przechyle nic po nim nie plywa.
 
 use crate::draw::{spots, Eye};
-use crate::model::{boat::Sheet, *};
+use crate::model::{boat::Sheet, trial::ruin, *};
 use crate::shape::{Shape, WALL};
 use bytemuck::{Pod, Zeroable};
 
@@ -25,10 +25,100 @@ pub struct Mood {
     pub alarm: bool,
     /// Numer zgniecionego przedzialu, liczony od dziobu.
     pub crushed: Option<u32>,
+    /// Naprezenie kadluba: 1 to glebokosc zgniecenia.
+    pub strain: f32,
+    /// Ile sekund minelo od zgniecenia.
+    pub age: f32,
 }
 /// Lampa we wnetrzu: piksel tekstury i barwa (jasniejsza niz 1 dla mocnych).
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp { pub at: [f32; 2], pub color: [f32; 3] }
+
+/// Najwiecej zgniatanych przedzialow naraz; tyle miejsca ma art.wgsl.
+const DENTS: usize = 12;
+/// Ile trwa samo zapadanie sie scian [s].
+pub const COLLAPSE: f32 = 1.5;
+fn ease(t: f64) -> f64 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+/// Gladki szum 0..1 na prostej.
+fn sway(t: f64) -> f64 { let (i, f) = (t.floor(), t - t.floor()); let (a, b) = (dice(i as i32), dice(i as i32 + 1)); a + (b - a) * ease(f) }
+
+/// O ile metrow drzy obraz okretu: krotkie szarpniecia od 70% naprezenia, coraz gestsze, i dlugi wstrzas po zgnieceniu.
+pub fn shake(time: f64, strain: f64, age: Option<f64>) -> [f64; 2] {
+    let most = match age {
+        Some(a) => 0.75 * (-1.6 * a).exp(),
+        None => {
+            let s = ((strain - 0.7) / 0.3).clamp(0.0, 1.0);
+            if s <= 0.0 { return [0.0; 2] }
+            (0.18 + 0.20 * s) * ease((sway(time * 1.4) - 0.50 + 0.50 * s) * 6.0)
+        }
+    };
+    let n = (time * 26.0) as i32;
+    [(dice(n) - 0.5) * most, (dice(n + 911) - 0.5) * 2.0 * most]
+}
+/// Kiedy gasnie przedzial odlegly o tyle grodzi od zgniecionego [s po zgnieceniu].
+pub fn blackout(apart: usize) -> f64 { 0.5 + 0.65 * apart as f64 }
+
+/// Przedzial, ktory zgniata woda: jaka czesc wysokosci zostala w 32 miejscach od rufy do dziobu, u gory i u dolu.
+#[derive(Clone, Debug)]
+pub struct Dent { pub room: usize, pub stern: f64, pub bow: f64, pub go: f64, top: [f64; 32], low: [f64; 32], sail: [f64; 2] }
+impl Dent {
+    /// Wszystkie wgniecenia: przed zgnieceniem najslabszy przedzial, potem kolejne w miare pekania grodzi.
+    pub fn all(sheet: &Sheet, q: &Shape, strain: f64, crushed: Option<usize>, age: f64) -> Vec<Dent> {
+        let Some(c) = crushed else { return Dent::of(sheet, q, strain, None, 0.0).into_iter().collect() };
+        (0..sheet.rooms.len()).filter_map(|i| { let a = age - ruin(i.abs_diff(c)); if a < 0.0 { None } else { Dent::of(sheet, q, strain, Some(i), a) } }).take(DENTS).collect()
+    }
+    pub fn holds(&self, x: f64) -> bool { x > self.stern && x < self.bow }
+    /// Przed zgnieceniem ugina sie najslabszy, czyli najdluzszy; potem liczy sie wskazany.
+    pub fn of(sheet: &Sheet, q: &Shape, strain: f64, crushed: Option<usize>, age: f64) -> Option<Dent> {
+        let long = |i: &usize| { let r = &sheet.rooms[*i]; r.bow - r.stern };
+        if crushed.is_none() && strain < 0.75 { return None }
+        let room = crushed.or_else(|| (0..sheet.rooms.len()).max_by(|a, b| long(a).total_cmp(&long(b))))?;
+        let r = sheet.rooms.get(room)?;
+        let (stern, bow) = (r.stern, r.bow);
+        let l = (bow - stern).max(0.1);
+        // Rury wyrzutni trzymaja kadlub jak slupy.
+        let stiff = if sheet.tubes.iter().any(|x| *x > stern && *x < bow) { 0.72 } else { 1.0 };
+        let (go, before) = if crushed.is_some() { (ease(age / 1.1).max(0.001), 1.0) } else { (0.0, ((strain - 0.75) / 0.25).clamp(0.0, 1.0)) };
+        let deep = |i: usize, seed: f64| {
+            let t = i as f64 / 31.0;
+            let x = t * l;
+            let away = (2.0 * t - 1.0).abs();
+            let arch = (std::f64::consts::PI * t).sin().max(0.0).powf(0.45);
+            let last = (0.32 + 0.34 * sway(x * 0.62 + seed) + 0.13 * sway(x * 1.9 + seed * 3.0)) * stiff;
+            // Zaczyna sie w polowie dlugosci i biegnie do grodzi, a pod koniec blacha jeszcze osiada.
+            let part = if crushed.is_some() { let p = ((age - 0.30 * away) / 0.62).clamp(0.0, 1.0); 0.88 * p * p + 0.12 * ease((age - 0.8) / 0.7) } else { 0.0 };
+            arch * (last * part).max(0.055 * before * (0.5 + 0.5 * sway(x * 0.5 + seed)))
+        };
+        let mut top: [f64; 32] = std::array::from_fn(|i| 1.0 - deep(i, 3.0));
+        let low = std::array::from_fn(|i| 1.0 - deep(i, 47.0));
+        // Kiosk jest sztywny: poszycie pod nim zostaje proste, a on osiada razem z nim.
+        let base = [q.sail - q.sail_long * 0.5, q.sail + q.sail_long * 0.5];
+        let mut sail = [0.0; 2];
+        if base[1] > stern && base[0] < bow {
+            let drop = |x: f64| if x <= stern || x >= bow { 0.0 } else {
+                let n = 5;
+                (0..n).map(|k| { let x = x + (k as f64 - 2.0) * 0.8; let i = ((x - stern) / l * 31.0).clamp(0.0, 31.0) as usize; (1.0 - top[i]) * q.top(x) }).sum::<f64>() / n as f64
+            };
+            let (a, b) = (drop(base[0]), drop(base[1]));
+            let most = 0.21 * q.sail_long;
+            sail = [a.min(b + most), b.min(a + most)];
+            for (i, v) in top.iter_mut().enumerate() {
+                let x = stern + l * i as f64 / 31.0;
+                let k = (x - base[0]) / (base[1] - base[0]);
+                if i > 0 && i < 31 && k > -0.06 && k < 1.06 { *v = 1.0 - (sail[0] + (sail[1] - sail[0]) * k).max(0.0) / q.top(x).max(0.1) }
+            }
+        }
+        Some(Dent { room, stern, bow, go, top, low, sail })
+    }
+    /// Jaka czesc wysokosci zostala w tym miejscu.
+    pub fn left(&self, x: f64, up: bool) -> f64 {
+        if x <= self.stern || x >= self.bow { return 1.0 }
+        let t = (x - self.stern) / (self.bow - self.stern) * 31.0;
+        let i = (t as usize).min(30);
+        let v = if up { &self.top } else { &self.low };
+        v[i] + (v[i + 1] - v[i]) * (t - i as f64)
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
@@ -40,17 +130,19 @@ const LAYOUT: wgpu::VertexBufferLayout = wgpu::VertexBufferLayout {
 };
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, Default)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct Frame {
     screen: [f32; 2], k: f32, time: f32,
     hull: [f32; 4],
     ends: [f32; 4],
-    crush: [f32; 4],
+    crush: [[f32; 4]; DENTS],
     ambient: [f32; 4],
     tube: [f32; 4],
     tubes: [[f32; 4]; 6],
     sail: [[f32; 4]; 7],
     fin: [[f32; 4]; 6],
+    many: [f32; 4],
+    dent: [[f32; 4]; 16 * DENTS],
 }
 
 // Rodzaje ksztaltow i materialy z art.wgsl.
@@ -64,6 +156,7 @@ const SHELL: f32 = 6.0;
 const SAIL: f32 = 7.0;
 const FIN: f32 = 8.0;
 const HALO: f32 = 10.0;
+const JET: f32 = 11.0;
 
 const WHITE: u32 = 0xE8F0E6;
 const WARM: u32 = 0xFFD9A0;
@@ -101,6 +194,10 @@ struct Brush<'a> {
     layer: f32,
     alarm: bool,
     time: f64,
+    /// Czy rzeczy zgniataja sie razem ze scianami, ile pradu ma przedzial i jak bardzo mrugaja lampy.
+    squash: bool,
+    live: f32,
+    flicker: f64,
 }
 impl Brush<'_> {
     fn px(&self, v: f64) -> f32 { (v * self.k + 1e-4).round() as f32 }
@@ -109,7 +206,12 @@ impl Brush<'_> {
         [a, b, self.px(u + w).max(a + 1.0), self.px(v + h).max(b + 1.0)]
     }
     fn push(&mut self, ab: [f32; 4], kind: f32, p: [f32; 2], mat: [f32; 4], col: u32, alt: u32) {
-        self.list.push(Inst { ab, geo: [kind, p[0], p[1], self.layer], mat, pose: self.pose, col: rgba(col), alt: rgba(alt), lit: self.lit });
+        let mut lit = self.lit;
+        lit[3] = (lit[3] as f32 * self.live) as u8;
+        // Material 5 i 14 oraz lampy: swiecenie idzie z tego samego pradu.
+        let mat = if kind == ROCKET { mat } else { [mat[0], mat[1], mat[2] * self.live, mat[3]] };
+        let deep = if self.squash { 2.0 } else { 0.0 };
+        self.list.push(Inst { ab, geo: [kind, p[0], p[1], self.layer + deep], mat, pose: self.pose, col: rgba(col), alt: rgba(alt), lit });
     }
     fn fill(&mut self, u: f64, v: f64, w: f64, h: f64, c: u32) { self.push(self.rect(u, v, w, h), BOX, [0.0; 2], [0.0; 4], c, 0) }
     /// Skrzynia z jasna gorna krawedzia.
@@ -155,11 +257,16 @@ impl Brush<'_> {
     /// Listwa pod sufitem. Zostawia tez lampe dla silnika.
     fn lamp(&mut self, u: f64, v: f64, w: f64, c: u32, power: f32) {
         let c = if self.alarm { RED } else { c };
+        // Przy trzeszczacym kadlubie lampy przygasaja, kazda po swojemu.
+        let n = self.lamps.len() as i32;
+        let off = self.flicker > 0.0 && dice((self.time * 11.0) as i32 * 53 + n * 17) < self.flicker * (0.3 + 0.7 * ease((sway(self.time * 1.4) - 0.3) * 4.0));
+        let pulse = if self.alarm { 0.72 + 0.28 * (self.time * 5.5).sin() as f32 } else { 1.0 } * if off { 0.12 } else { 1.0 };
+        let power = power * pulse * self.live;
         // Na mniejszej siatce ten sam piksel jest wiekszy, wiec swieci slabiej.
         let shine = 2.6 * (self.k as f32 / 8.0).clamp(0.4, 1.0);
         let mut r = self.rect(u - w / 2.0, v, w, 0.1);
         r[3] = r[1] + 1.0;
-        self.push(r, BOX, [0.0; 2], [9.0, 0.0, shine, 0.0], c, 0);
+        self.push(r, BOX, [0.0; 2], [9.0, 0.0, shine * pulse, 0.0], c, 0);
         let [x, y, co, si] = self.pose;
         let (p, q) = ((u * self.k) as f32, (v * self.k) as f32 + 1.0);
         self.lamps.push(Lamp { at: [x + p * co + q * si, y - p * si + q * co], color: linear(c).map(|q| q * power) });
@@ -549,13 +656,13 @@ fn wreck(b: &mut Brush, q: &Room) {
     for i in 0..3 { if dice((b.time * 9.0) as i32 + i * 31) > 0.72 { b.diode(q.at(0.2 + 0.3 * i as f64), -q.r * 0.2 + 0.3 * i as f64, 0xBFE4FF) } }
 }
 
-fn devices(b: &mut Brush, project: &Project, sheet: &Sheet, r: f64, lost: Option<&Room>) {
+fn devices(b: &mut Brush, project: &Project, sheet: &Sheet, r: f64, dents: &[Dent]) {
     for q in &project.boat.bilge {
         let v = if matches!(q.kind, DeviceKind::Lead { .. }) { [0.80 * r, 0.93 * r] } else { [0.585 * r, 0.78 * r] };
         let h = v[1] - v[0];
         for x in spots(q, r) {
             let (u, w) = (-x[1], x[1] - x[0]);
-            if lost.is_some_and(|l| u + w > l.u0 && u < l.u1) { continue }
+            b.squash = dents.iter().any(|d| d.holds(-(u + w / 2.0)));
             match q.kind {
                 DeviceKind::Lead { mass } => if mass > 0.0 {
                     let n = ((w / 0.9).round() as i32).max(1);
@@ -702,8 +809,9 @@ impl Artist {
     /// Rysuje okret i rakiety. Zwraca zawsze te same trzy tekstury, wiec silnikowi wystarczy podac je raz.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, project: &Project, sheet: &Sheet, shape: &Shape, pose: &Pose, mood: &Mood, missiles: &[Missile]) -> silnik::Art {
-        self.compose(project, sheet, shape, pose, mood, missiles);
-        self.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame(project, sheet, shape, pose, mood)));
+        let dents = Dent::all(sheet, shape, mood.strain as f64, mood.crushed.map(|i| i as usize), mood.age as f64);
+        self.compose(project, sheet, shape, pose, mood, missiles, &dents);
+        self.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame(project, sheet, shape, pose, mood, &dents)));
         if self.list.len() > self.room {
             self.room = self.list.len().next_power_of_two();
             self.buffer = Self::buffer(&self.device, self.room);
@@ -727,16 +835,20 @@ impl Artist {
         self.art.clone()
     }
 
-    fn frame(&self, project: &Project, sheet: &Sheet, q: &Shape, pose: &Pose, mood: &Mood) -> Frame {
+    fn frame(&self, project: &Project, sheet: &Sheet, q: &Shape, pose: &Pose, mood: &Mood, dents: &[Dent]) -> Frame {
         let mut f = Frame {
             screen: self.size.map(|v| v as f32), k: pose.k, time: mood.time,
             hull: [q.half, q.r, q.ro, q.hump].map(|v| v as f32),
             ends: [q.bow, q.stern, q.deck[0], q.deck[1]].map(|v| v as f32),
-            crush: [0.0, 0.0, 0.0, self.flood],
+            many: [0.0, self.flood, 0.0, 0.0],
             ambient: [self.ambient[0], self.ambient[1], self.ambient[2], WALL as f32],
-            ..Default::default()
+            ..Zeroable::zeroed()
         };
-        if let Some(r) = mood.crushed.and_then(|i| sheet.rooms.get(i as usize)) { (f.crush[0], f.crush[1], f.crush[2]) = (r.stern as f32, r.bow as f32, 1.0) }
+        f.many[0] = dents.len() as f32;
+        for (n, d) in dents.iter().enumerate() {
+            f.crush[n] = [d.stern as f32, d.bow as f32, d.go as f32, 0.0];
+            for (i, v) in d.top.iter().chain(&d.low).enumerate() { f.dent[n * 16 + i / 4][i % 4] = *v as f32 }
+        }
         let n = sheet.tubes.len().min(24);
         let top = q.ro + q.hump;
         f.tube = [(sheet.tube[0] / 2.0) as f32, (top - sheet.tube[1]) as f32, n as f32, project.boat.sail_ice as u32 as f32];
@@ -746,25 +858,52 @@ impl Artist {
         f
     }
 
-    fn compose(&mut self, project: &Project, sheet: &Sheet, q: &Shape, pose: &Pose, mood: &Mood, missiles: &[Missile]) {
+    #[allow(clippy::too_many_arguments)]
+    fn compose(&mut self, project: &Project, sheet: &Sheet, q: &Shape, pose: &Pose, mood: &Mood, missiles: &[Missile], dents: &[Dent]) {
         self.list.clear();
         self.lamps.clear();
         let turn = |p: &Pose| { let (s, c) = p.tilt.sin_cos(); [p.at[0], p.at[1], c, s] };
-        let alarm = mood.alarm || mood.crushed.is_some();
+        let alarm = mood.alarm || mood.crushed.is_some() || mood.strain > 0.9;
         let outside = { let m = self.ambient.iter().cloned().fold(0.01, f32::max); let c = self.ambient.map(|v| ((v / m).powf(1.0 / 2.2) * 255.0) as u8); [c[0], c[1], c[2], (m.min(1.0) * 255.0) as u8] };
-        let mut b = Brush { list: &mut self.list, lamps: &mut self.lamps, pose: turn(pose), k: pose.k as f64, lit: outside, layer: 0.0, alarm, time: mood.time as f64 };
+        let mut b = Brush { list: &mut self.list, lamps: &mut self.lamps, pose: turn(pose), k: pose.k as f64, lit: outside, layer: 0.0, alarm, time: mood.time as f64, squash: false, live: 1.0, flicker: 0.0 };
         let spin = mood.screw as f64;
-        let power = mood.power.clamp(0.0, 1.0) as f64;
+        let age = mood.crushed.map(|_| mood.age as f64);
+        let strain = ((mood.strain as f64 - 0.7) / 0.3).clamp(0.0, 1.0);
+        // Po zgnieceniu prety spadaja i reaktor gasnie.
+        let power = mood.power.clamp(0.0, 1.0) as f64 * age.map_or(1.0, |a| (-a / 1.4).exp());
+        // Ile pradu ma przedzial: gasna po kolei od zgniecionego, kazdy najpierw mruga.
+        let live = |i: i32| -> f32 {
+            let (Some(a), Some(c)) = (age, mood.crushed) else { return 1.0 };
+            let left = blackout((i - c as i32).unsigned_abs() as usize) + 0.5 * dice(i + 7) - a;
+            if left <= 0.0 { 0.0 } else if left < 0.9 && dice((mood.time * 14.0) as i32 + i * 31) < 0.55 { 0.1 } else { 1.0 }
+        };
+        b.flicker = if age.is_some() { 0.25 } else if strain > 0.0 { 0.30 + 0.35 * strain } else { 0.0 };
+        let rest = sheet.rooms.len() as i32;
         let hi = -(q.ro + q.hump.max(0.0)) - 0.5;
         let whole = b.rect(-q.nose() - 0.5, hi, q.nose() - q.tail() + 1.0, q.ro + 0.5 - hi);
 
+        // Kiosk siada na wgnieceniu i przechyla sie razem z nim.
+        let level = b.pose;
+        let base = dents.iter().fold([0.0f64; 2], |a, d| [a[0].max(d.sail[0]), a[1].max(d.sail[1])]);
+        let sunk = Some(base).filter(|d| *d != [0.0; 2]).map_or(level, |d| {
+            let (drop, lean) = ((d[0] + d[1]) / 2.0, ((d[0] - d[1]) / q.sail_long).atan() as f32);
+            let (u, v) = ((-q.sail * b.k) as f32, (-q.ro * b.k) as f32);
+            let (s, c) = (pose.tilt - lean).sin_cos();
+            // Punkt u podstawy kiosku schodzi o `drop`, a reszta obraca sie wokol niego.
+            let to = [level[0] + u * level[2] + (v + (drop * b.k) as f32) * level[3], level[1] - u * level[3] + (v + (drop * b.k) as f32) * level[2]];
+            [to[0] - u * c - v * s, to[1] + u * s - v * c, c, s]
+        });
         // Za kadlubem: maszty, sruba, stery, kiosk.
+        b.live = live(rest / 2).max(if age.is_some() { 0.35 } else { 1.0 });
+        b.pose = sunk;
         let top = -(q.ro + q.sail_high);
         for (i, (dx, h, w)) in [(0.12, 3.2, 0.35), (0.0, 4.2, 0.2), (-0.16, 1.8, 0.35)].into_iter().enumerate() {
             let u = -(q.sail + dx * q.sail_long + w);
             b.standing(u, top - h, w, h + 0.3, 0.0, 0x5D6B76);
             if i == 1 { b.case(u - 0.12, top - h, w + 0.24, 0.45, 0x7E8C96) }
         }
+        b.pose = level;
+        b.live = 1.0;
         screw(&mut b, q, project.boat.propeller, spin);
         let fin = q.fin(1.0);
         let (lo, up) = fin.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
@@ -774,11 +913,14 @@ impl Artist {
         let hinge = -(lo + (up - lo) * 0.34);
         for s in [-1.0, 1.0] { let (a, e) = (s * tall * 0.94, s * tall * 0.3); b.pipe(&[[hinge, a.min(e)], [hinge, a.max(e)]], 0.1, 0x1C262E) }
         let l = q.sail_long;
+        b.pose = sunk;
         b.push(b.rect(-(q.sail + l / 2.0) - 1.0, top - 0.3, l + 2.0, q.sail_high + 1.0), SAIL, [0.0; 2], [0.0; 4], 0, 0);
         let front = -(q.sail + l / 2.0);
+        b.live = live(rest / 2);
         for i in 0..3 {
             b.push(b.rect(front + 1.5 + 0.9 * i as f64, top + 0.9, 0.5, 0.35), BOX, [0.0; 2], [0.0, 0.0, 0.45, 0.0], 0xFFD9A0, 0);
         }
+        b.live = 1.0;
         // Drzwi i ster kioskowy.
         let (du, dv) = (front + l * 0.72, -q.ro - 2.3 - 0.25 * q.hump);
         for (u, v, w, h) in [(du, dv, 1.0, 0.1), (du, dv, 0.1, 1.9), (du + 0.95, dv, 0.1, 1.9)] { b.fill(u, v, w, h, 0x1B262E) }
@@ -786,6 +928,7 @@ impl Artist {
         b.lying(plane[0], plane[2] - 0.22, plane[1] - plane[0], 0.44, 0.22, 0x6A7E8E);
         b.fill(plane[0] + 0.15, plane[2] - 0.22, plane[1] - plane[0] - 0.3, 0.1, 0xA9BAC3);
 
+        b.pose = level;
         // Balast i wszystko, co w nim stoi.
         b.push(whole, BALLAST, [0.0; 2], [0.0; 4], 0, 0);
         let big = if project.boat.big_sonar { 0.3 } else { 0.2 } * q.ro + 0.6;
@@ -806,6 +949,7 @@ impl Artist {
         b.lit = dark;
         // Denka: sciana wchodzi pod stal, a szersze od elipsy pasy schodza ku osi.
         for side in [-1.0, 1.0] {
+            b.live = live(if side < 0.0 { -1 } else { rest });
             let n = 12;
             for i in 0..n {
                 let (a, e) = (q.r * 0.5 * i as f64 / n as f64, q.r * 0.5 * (i + 1) as f64 / n as f64);
@@ -826,32 +970,39 @@ impl Artist {
                 b.lamp(c + 0.1, -q.r * 0.62, 0.8, WARM, 0.8);
             }
         }
+        b.live = 1.0;
         b.lit = dark;
-        b.wall(-q.half, q.half, floor, low, BILGE_WALL);
+        // Zeza osobno pod kazdym przedzialem, bo jeden z nich moze sie zapasc.
+        let mut cuts = vec![-q.half];
+        for d in dents { cuts.extend([-d.bow, -d.stern]) }
+        cuts.push(q.half);
+        cuts.sort_by(f64::total_cmp);
+        for w in cuts.windows(2) { if w[1] > w[0] + 0.01 { b.squash = dents.iter().any(|d| d.holds(-(w[0] + w[1]) / 2.0)); b.wall(w[0], w[1], floor, low, BILGE_WALL) } }
+        b.squash = false;
         let last = sheet.rooms.last().map_or(q.half, |r| r.stern);
         if last > -q.half + 0.05 {
             // Wolne miejsce: gole wregi i skrzynie z zapasami.
+            b.live = live(rest);
             b.lit = glow(WHITE, 0.05);
             b.wall(-last, q.half, top, floor, STERN);
             let long = q.half + last;
             b.deck(-last, q.half, floor);
             if long > 1.6 { b.lamp(-last + long / 2.0, top + 0.1, 0.8, WHITE, 0.8); b.case(-last + 0.4, floor - 0.8, 0.9, 0.8, 0x5D5140) }
         }
+        b.live = 1.0;
         b.lit = dark;
         let rooms: Vec<(usize, &Section, Room)> = sheet.rooms.iter().zip(&project.boat.sections).enumerate()
             .map(|(i, (r, s))| (i, s, Room { u0: -r.bow, u1: -r.stern, top, floor, r: q.r })).collect();
-        devices(&mut b, project, sheet, q.r, rooms.iter().find(|r| mood.crushed == Some(r.0 as u32)).map(|r| &r.2));
+        devices(&mut b, project, sheet, q.r, dents);
+        let bent = |i: usize| dents.iter().any(|d| d.room == i);
+        let lost = |i: usize| dents.iter().any(|d| d.room == i && d.go > 0.0);
+        b.squash = false;
         let shaft = rooms.iter().rev().find(|r| matches!(r.1.kind, SectionKind::Engine { .. })).map_or(q.half, |r| r.2.u1);
         let mut first = 0;
         let mut silos = vec![];
         for (n, (i, sec, room)) in rooms.iter().enumerate() {
-            if mood.crushed == Some(*i as u32) {
-                b.lit = lit(0xBFD0D8, 0.02);
-                b.wall(room.u0, room.u1, top, floor, STERN);
-                wreck(&mut b, room);
-                if let SectionKind::Tubes { rows, columns, .. } = sec.kind { first += (rows * columns) as usize }
-                continue;
-            }
+            b.squash = bent(*i);
+            b.live = live(*i as i32);
             match &sec.kind {
                 SectionKind::Crew => { b.lit = glow(WARM, 0.07); crew(&mut b, room) }
                 SectionKind::Control => { b.lit = glow(0x9CC4E8, 0.09); control(&mut b, room, q) }
@@ -866,11 +1017,19 @@ impl Artist {
                 }
                 SectionKind::Tubes { rows, columns, tube } => {
                     let count = ((rows * columns) as usize).min(sheet.tubes.len() - first);
-                    if count > 0 { silos.push((*room, *rows as usize, tube, first, count)) } else { b.lit = glow(SODIUM, 0.08); b.wall(room.u0, room.u1, top, floor, MISSILE); b.deck(room.u0, room.u1, floor) }
+                    if count > 0 && lost(*i) {
+                        // Zgniecione rury chowaja sie pod pogietym poszyciem.
+                        b.lit = glow(SODIUM, 0.08);
+                        tubes(&mut b, room, project, sheet, q, mood, *rows as usize, tube, first, count);
+                    } else if count > 0 { silos.push((*i, *room, *rows as usize, tube, first, count)) } else { b.lit = glow(SODIUM, 0.08); b.wall(room.u0, room.u1, top, floor, MISSILE); b.deck(room.u0, room.u1, floor) }
                     first += count;
                 }
             }
+            // Zgnieciony: miedzy blachami zostaja polamane rzeczy. Przed zgnieceniem tryska z grodzi.
+            if lost(*i) { b.live = 1.0; b.lit = lit(0xBFD0D8, 0.03); if dents.iter().any(|d| d.room == *i && d.go > 0.13) { wreck(&mut b, room) } }
         }
+        b.squash = false;
+        b.live = live(rest);
         // Wal idzie za urzadzeniami, az do piasty.
         b.lit = glow(WARM, 0.09);
         b.lying(shaft, -0.22, cap - shaft, 0.44, 0.0, 0xC9D2D4);
@@ -878,16 +1037,41 @@ impl Artist {
         b.lying(q.half + 0.2, floor - 0.95, q.r * 0.26, 0.6, 0.25, 0xC98A2E);
         b.lamp(q.half + q.r * 0.18, -q.r * 0.70, 0.7, WARM, 0.8);
 
+        b.live = 1.0;
         // Stal na wierzchu, a rury wyrzutni przez nia.
         b.push(whole, SHELL, [0.0; 2], [0.0; 4], 0, 0);
-        for (room, rows, tube, first, n) in silos { b.lit = glow(SODIUM, 0.08); tubes(&mut b, &room, project, sheet, q, mood, rows, tube, first, n) }
+        for (i, room, rows, tube, first, n) in silos {
+            b.squash = bent(i);
+            b.live = live(i as i32);
+            b.lit = glow(SODIUM, 0.08);
+            tubes(&mut b, &room, project, sheet, q, mood, rows, tube, first, n);
+        }
+        (b.squash, b.live) = (false, 1.0);
         // Grodzie.
         b.lit = { let mut c = outside; c[3] = (c[3] as f32 * 1.6).min(255.0) as u8; c };
         let ends = rooms.iter().map(|r| r.2.u0).chain(rooms.last().map(|r| r.2.u1));
         let t = (0.34 * b.k).round().max(2.0) / b.k;
+        // Obok zgniecionego przedzialu woda wpycha grodzie do sasiadow.
         for u in ends {
-            b.push(b.rect(u - t / 2.0, -q.r + 0.1, t, 2.0 * q.r - 0.2), BOX, [0.0; 2], [16.0, 0.0, 0.0, 0.0], STEEL, 0xC2D0D8);
-            b.fill(u - t / 2.0, floor - 1.95, t, 1.75, 0xD9A92E);
+            let bend: f64 = dents.iter().map(|d| {
+                let push = 1.1 * d.go + 0.12 * strain * (d.go <= 0.0) as i32 as f64;
+                if (u + d.bow).abs() < 0.01 { -push } else if (u + d.stern).abs() < 0.01 { push } else { 0.0 }
+            }).sum();
+            let p = [0.0, (bend * b.k).round() as f32];
+            b.push(b.rect(u - t / 2.0, -q.r + 0.1, t, 2.0 * q.r - 0.2), BOX, p, [16.0, 0.0, 0.0, 0.0], STEEL, 0xC2D0D8);
+            b.push(b.rect(u - t / 2.0, floor - 1.95, t, 1.75), BOX, p, [0.0; 4], 0xD9A92E, 0);
+        }
+        // Od 90% naprezenia woda tryska z laczen grodzi najslabszego przedzialu.
+        if let Some(d) = dents.first().filter(|_| age.is_none() && mood.strain > 0.9) {
+            let hard = ((mood.strain as f64 - 0.9) / 0.1).clamp(0.0, 1.0);
+            b.lit = lit(0xE4F6FA, 0.12);
+            for i in 0..(2 + (5.0 * hard) as i32) {
+                let left = i % 2 == 0;
+                let v = -q.r * 0.72 + q.r * 1.05 * dice(i * 13 + 5);
+                let long = (1.6 + 2.6 * hard + 0.8 * dice(i + 40)).min((d.bow - d.stern) * 0.45);
+                let u = if left { -d.bow + t / 2.0 } else { -d.stern - t / 2.0 - long };
+                b.push(b.rect(u, v, long, (floor - v).max(0.3)), JET, [if left { 1.0 } else { -1.0 }, i as f32 * 2.3], [0.0; 4], 0, 0);
+            }
         }
 
         for m in missiles {

@@ -108,6 +108,8 @@ pub struct Ui<'a> {
     pub busy: bool,
     /// Gdzie narysowano przyciski; nagrywarka klika po nazwie.
     pub marks: Vec<(R, String)>,
+    /// Czesc ekranu kazdego z nich, w tej samej kolejnosci.
+    pub rooms: Vec<Option<R>>,
     pub scroll: &'a mut Scroll,
     /// Czesc ekranu, w ktorej teraz dzialaja przyciski.
     pub room: Option<R>,
@@ -120,6 +122,7 @@ impl Ui<'_> {
     pub fn over(&self, r: R) -> bool { !self.mute && inside(r, self.i.mouse) && self.held.is_none() && self.room.is_none_or(|q| inside(q, self.i.mouse)) }
     pub fn hit(&mut self, r: R, name: &str) -> bool {
         self.marks.push((r, name.to_string()));
+        self.rooms.push(self.room);
         let o = self.over(r);
         self.busy |= o;
         o && if self.i.touch { self.i.tap } else { self.i.pressed }

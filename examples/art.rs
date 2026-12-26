@@ -144,7 +144,7 @@ fn main() {
                 let n = sheet.tubes.len();
                 let away = if lid == 1.0 { n / 2 } else { n };
                 let crushed = (state == "zgnieciony").then_some(0);
-                let mood = Mood { time: 3.7, lids: vec![lid; n], loaded: (0..n).map(|i| i != away).collect(), power: 0.8, screw: 0.5, alarm: state == "alarm", crushed };
+                let mood = Mood { time: 3.7, lids: vec![lid; n], loaded: (0..n).map(|i| i != away).collect(), power: 0.8, screw: 0.5, alarm: state == "alarm", crushed, strain: if state == "alarm" { 0.98 } else { 0.3 }, age: 1.6 };
                 let pose = Pose { at: center, k, tilt };
                 let mut missiles = vec![];
                 if lid == 1.0 {

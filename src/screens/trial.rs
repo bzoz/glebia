@@ -45,7 +45,7 @@ pub struct View {
     /// Kolejnosc, ktora gracz wlasnie uklada, stukajac rury.
     pick: Option<Vec<usize>>,
     /// Wiersz wskaznikow, o ktory gracz pyta.
-    asked: usize,
+    pub asked: usize,
 }
 impl View {
     pub fn new(p: &Project, order: Option<usize>) -> View {
@@ -89,7 +89,8 @@ impl View {
         let t = &self.t;
         let done = self.run.as_ref().is_some_and(|r| r.medals(t).passed);
         let news = t.events[self.told.min(t.events.len())..].iter().any(|e| match e.1 { Event::Crushed(_) => true, Event::Ended(_, f) => !t.dummy && f != Fate::Flew || t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. })) && !t.dummy, _ => false });
-        let wait = if t.crushed.is_some() { 5.0 } else { 1.5 };
+        // Karta czeka, az zgniecie ostatni przedzial.
+        let wait = t.crushed.map_or(1.5, |c| 4.0 + ruin(c.max(t.sheet.rooms.len().saturating_sub(c + 1))) as f32);
         if self.card.is_none() && self.quiet > wait && (news || done && !self.won) {
             self.told = t.events.len();
             self.won |= done;
@@ -104,7 +105,7 @@ impl View {
         if self.history.len() > 240 { self.history.remove(0); }
     }
     /// Czy okret jest juz tam, gdzie kazal gracz.
-    fn there(&self) -> bool {
+    pub fn there(&self) -> bool {
         let t = &self.t;
         if t.orders.depth <= 0.0 { t.surfaced() && t.flooded() < 0.02 } else { (t.depth - t.orders.depth).abs() < 0.5 && t.w.abs() < 0.03 && t.flooded() > 0.99 }
     }
@@ -187,7 +188,7 @@ fn story(t: &Trial) -> (String, Col) {
     let old = t.time - at > 40.0;
     let lift = t.project.tubes().is_some_and(|q| q.2.launch == Launch::Lift);
     match e {
-        Event::Crushed(_) => ("Kadłub nie wytrzymał ciśnienia. Najdłuższy przedział zgniotło pierwszy.".into(), RED),
+        Event::Crushed(_) => ("Kadłub nie wytrzymał ciśnienia. Najdłuższy przedział zgniotło pierwszy, a potem pękają kolejne grodzie.".into(), RED),
         Event::Leak(_) => ("Przeciek! Woda wpada do przedziału. Wynurzaj się.".into(), RED),
         Event::Creak if t.depth > 0.65 * t.sheet.crush => ("Kadłub trzeszczy. Do zgniecenia zostało niewiele.".into(), ACCENT),
         Event::Bottom => ("Okręt leży na dnie.".into(), RED),
@@ -214,8 +215,9 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     let q = plan(w, h, s, LEFT);
     let f = q.field;
     // Pod karta proba stoi, zeby nic nie uciekalo.
-    u.mute = v.card.is_some();
-    v.run(if u.mute { 0.0 } else { dt }, (f[3] / (f[2] - 66.0 * s)) as f64, a.live);
+    let mute = u.mute;
+    u.mute |= v.card.is_some();
+    v.run(if v.card.is_some() { 0.0 } else { dt }, (f[3] / (f[2] - 66.0 * s)) as f64, a.live);
     v.field = f;
     v.at = f[0] + (f[2] - 66.0 * s) / 2.0 + (a.shape.nose() + a.shape.tail()) as f32 / 2.0 * (f[3] / v.high as f32);
     u.p.clip(Some(f));
@@ -234,7 +236,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     right(&mut v, u, q.right);
     if v.t.project != a.project { a.project = v.t.project.clone(); a.refresh() }
     if let Some(r) = &v.run { if a.progress.note(r, &v.t) { a.earned = true } }
-    u.mute = false;
+    u.mute = mute;
     if let Some(card) = v.card.take() {
         match orders::card(u, &v, &card, w, h) {
             None => v.card = Some(card),
@@ -246,7 +248,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     }
     if u.i.key(Key::Space) && !v.paused { v.paused = true } else if u.i.key(Key::Space) { v.paused = false }
     if v.word == "projekt" { v.word.clear(); a.tab = crate::app::Tab::Design }
-    if v.word == "od nowa" { v = View::new(&a.project, a.order) }
+    if v.word == "od nowa" { v = View::new(&a.project, a.order); if a.lesson.is_some() { v.t.sea = super::lesson::SEA } }
     a.trial = Some(v);
 }
 
@@ -535,9 +537,11 @@ fn right(v: &mut View, u: &mut Ui, b: R) {
     let (text, c) = story(t);
     y = u.p.wrap(x, y + 24.0 * s, wide, &text, 14.5 * s, c) + 14.0 * s;
     u.text(x, y, "Skąd ta liczba?", 14.0, Bold, ACCENT);
+    let from = y;
     let (why, sum) = reason(t, asked);
     y = u.p.wrap(x, y + 22.0 * s, wide, &why, 13.5 * s, u.l.text);
     y = u.p.wrap(x, y + 2.0 * s, wide, &sum, 13.0 * s, u.l.sub);
+    u.hit([x - 8.0 * s, from - 18.0 * s, wide + 16.0 * s, y - from + 8.0 * s], "Skąd ta liczba?");
     u.pane_end(5, b, 0.0, y);
     v.asked = asked;
 }

@@ -1,6 +1,6 @@
 //! Zadania: lista zamowien, cele na zywo w czasie proby i karta z wynikiem.
 
-use super::trial::View;
+use super::{lesson, trial::View};
 use crate::app::{App, Tab};
 use crate::model::{boat::Owner, order::*, report::Report};
 use crate::paint::{alpha, hex, Col, Weight::*};
@@ -31,6 +31,29 @@ fn medals(u: &mut Ui, x: f32, y: f32, m: Medals) -> f32 {
     at - x
 }
 
+/// Samouczki nad lista zadan: po jednym wierszu.
+fn lessons(a: &mut App, u: &mut Ui, x: f32, y: f32, wide: f32) -> f32 {
+    let s = u.s;
+    let (tx, bw) = (x + 18.0 * s, 104.0 * s);
+    let inner = wide - 36.0 * s - bw - 14.0 * s - 24.0 * s;
+    let rows: Vec<f32> = lesson::ALL.iter().map(|l| (30.0 + 18.0 * u.p.lines(l.brief, 13.0 * s, inner) as f32 + 12.0) * s).collect();
+    let high = 48.0 * s + rows.iter().sum::<f32>();
+    let next = a.learned.iter().position(|q| !q);
+    u.p.rect(x, y, wide, high, 10.0 * s, u.l.back);
+    u.p.frame(x, y, wide, high, 10.0 * s, 1.0 * s, u.l.edge);
+    u.text(tx, y + 31.0 * s, "Samouczki", 18.0, Bold, u.l.text);
+    let mut q = y + 48.0 * s;
+    for (i, l) in lesson::ALL.iter().enumerate() {
+        tick(u, tx + 7.0 * s, q + 13.0 * s, 7.0 * s, &if a.learned[i] { State::Done } else { State::Todo });
+        u.text(tx + 24.0 * s, q + 18.0 * s, l.name, 15.0, Medium, u.l.text);
+        u.p.wrap(tx + 24.0 * s, q + 37.0 * s, inner, l.brief, 13.0 * s, u.l.sub);
+        let r = [x + wide - 18.0 * s - bw, q + 6.0 * s, bw, 32.0 * s];
+        if u.colored(r, if a.learned[i] { "Powtórz" } else { "Zacznij" }, next == Some(i), ACCENT, INK) { lesson::start(a, i) }
+        q += rows[i];
+    }
+    y + high + 12.0 * s
+}
+
 /// Lista zamowien.
 pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     let s = u.s;
@@ -41,6 +64,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     let mut y = y0 + 38.0 * s;
     u.text(x + 4.0 * s, y, "Zadania od Urzędu Prób", 21.0, Bold, u.l.text);
     y = u.p.wrap(x + 4.0 * s, y + 25.0 * s, wide - 8.0 * s, "Od pierwszego zanurzenia do salwy szesnastu rakiet. Każde zadanie zaliczysz różnymi okrętami.", 14.5 * s, u.l.sub) + 6.0 * s;
+    y = lessons(a, u, x, y, wide);
     for (i, o) in ALL.iter().enumerate() {
         let (open, on, m) = (a.progress.open(i), a.order == Some(i), a.progress.medals(i));
         let inner = wide - 36.0 * s;

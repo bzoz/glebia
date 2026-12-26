@@ -30,6 +30,7 @@ mod page {
     pub const NAME: &str = "glebia-projekt";
     pub const MEDALS: &str = "glebia-postep";
     pub const ORDER: &str = "glebia-zadanie";
+    pub const LESSONS: &str = "glebia-samouczki";
     // Pamiec bywa wylaczona, na przyklad w trybie prywatnym; gra dziala wtedy bez zapisu.
     fn memory() -> Option<web_sys::Storage> { web_sys::window()?.local_storage().ok()? }
     pub fn load(name: &str) -> Option<String> { memory()?.get_item(name).ok()? }
@@ -143,6 +144,7 @@ impl Shell {
         {
             if let Some(t) = self.app.store() { page::save(page::NAME, &t) }
             if let Some(t) = self.app.store_progress() { page::save(page::MEDALS, &t) }
+            if let Some(t) = self.app.store_lessons() { page::save(page::LESSONS, &t) }
             if let Some(t) = self.app.store_order() { page::save(page::ORDER, t) }
         }
         s.window.request_redraw();
@@ -231,6 +233,7 @@ fn main() {
         use winit::platform::web::EventLoopExtWebSys;
         if let Some(t) = page::load(page::NAME) { shell.app.restore(&t) }
         if let Some(t) = page::load(page::MEDALS) { shell.app.progress = glebia::model::order::Progress::read(&t) }
+        if let Some(t) = page::load(page::LESSONS) { shell.app.restore_lessons(&t) }
         // Dopiero po medalach, bo od nich zalezy, czy zamowienie jest otwarte.
         if let Some(t) = page::load(page::ORDER) { shell.app.restore_order(&t) }
         el.spawn_app(shell);

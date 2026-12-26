@@ -220,3 +220,19 @@ fn zapowiedz_salwy() {
     }
     assert!(seen[2] < 0.5 * seen[0].min(seen[1]), "strzaly na zmiane powinny pochylac najmniej: {seen:?}");
 }
+
+#[test]
+fn po_peknieciu_zgniata_caly_okret() {
+    for p in [Project::first(), Project::sixteen()] {
+        let mut t = Trial::new(&p, Sea::default());
+        t.submerge(t.sheet.crush + 1.0);
+        t.orders.depth = t.sheet.crush + 1.0;
+        t.step(0.1);
+        let (first, n) = (t.crushed.expect("mial peknac"), t.sheet.rooms.len());
+        assert!((0..n).all(|i| t.ruined(i).is_some() == (i == first)), "na poczatku tylko najslabszy");
+        t.step(ruin(1));
+        assert!((0..n).all(|i| t.ruined(i).is_some() == (i.abs_diff(first) <= 1)), "potem sasiedzi");
+        t.step(ruin(n));
+        assert!((0..n).all(|i| t.ruined(i).is_some()), "na koncu wszystkie");
+    }
+}

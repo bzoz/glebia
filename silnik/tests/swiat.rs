@@ -74,6 +74,50 @@ fn spokojne_morze_na_malej_siatce() {
     calm(Setup { per_cell: 2, ..Setup::LOW }, 30);
 }
 
+/// Gleboko pod lustrem woda jest pelna: bez pustek, z cisnieniem slupa wody, takze gdy okno schodzi razem z okretem.
+#[test]
+fn gleboka_woda_nie_pieni_sie() {
+    for (setup, level) in [(Setup::LOW, -20.0), (Setup::LOW, -80.0), (Setup::MEDIUM, -80.0), (Setup::LOW, -250.0)] {
+        let s = setup.size;
+        let mut w = make_with(setup, level, 1.0);
+        w.set_flow_around(0, 0.2);
+        let boat = |v: f32| raster(s, Some(&Boat { v: [0.0, v], ..Boat::new([120.0, 80.0]) }), None, None);
+        w.set_solids(&boat(0.0));
+        w.reset(None);
+        let mut deep = level;
+        // Cisnienie nad okretem i to, ktore daje slup wody [bar].
+        let (wide, high) = (s.w as usize, s.h as usize);
+        let bars = |w: &World, deep: f32| {
+            let q = w.read("q")[high / 5 * wide + wide / 2];
+            (q * 1000.0 * s.cell * s.cell / DT * 1e-5, ((high / 5) as f32 * s.cell + 0.5 * s.cell - deep) * 0.0981)
+        };
+        for i in 0..60 * 10 {
+            if i == 299 { println!("stoi: {:.2?} bar", bars(&w, deep)) }
+            // Od polowy okno zjezdza o oczko co 10 krokow.
+            if i > 300 && i % 10 == 0 {
+                deep -= s.cell;
+                w.set_sea(Sea { level: deep, waves: 1.0, wind: 4.0, night: 1.0 });
+                w.shift([0, 1]);
+            }
+            w.step(DT);
+            if i % 60 == 0 {
+                w.sync();
+            }
+        }
+        sane(&w.dump());
+        let a = w.read("alpha");
+        // Z dala od okretu i brzegow.
+        let open: Vec<usize> = (4..high - 4).filter(|y| *y < high * 2 / 5 || *y > high * 4 / 5).flat_map(|y| (4..wide - 4).map(move |x| y * wide + x)).collect();
+        let mean = open.iter().map(|i| a[*i]).sum::<f32>() / open.len() as f32;
+        let holes = open.iter().filter(|i| a[**i] < 0.5).count() as f32 / open.len() as f32;
+        let (bar, want) = bars(&w, deep);
+        println!("{} x {}, lustro {level}: gestosc {mean:.3}, pustki {:.3}%, {bar:.2} bar zamiast {want:.2}", s.w, s.h, holes * 100.0);
+        assert!((0.93..1.1).contains(&mean), "gestosc {mean}");
+        assert!(holes < 0.001, "pustki {holes}");
+        assert!((bar - want).abs() < 1.0, "cisnienie {bar}, a slup wody daje {want}");
+    }
+}
+
 /// Dokladnie to, co daje kazda przegladarka z WebGPU: podstawowe limity, zadnych cech, zadnego czekania.
 #[test]
 fn dziala_na_podstawowym_webgpu() {
