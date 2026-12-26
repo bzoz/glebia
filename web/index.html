@@ -32,6 +32,14 @@ addEventListener('gesturestart', e => e.preventDefault());
 // Gra wola to po pierwszej klatce albo gdy nie moze ruszyc.
 window.gotowe = () => { box.hidden = true; const c = document.querySelector('canvas'); if (c) { c.tabIndex = 0; c.focus(); } };
 window.blad = t => { box.textContent = 'Nie udało się uruchomić gry.\n\n' + t; box.hidden = false; };
+// Przegladarka miewa chwilowa odmowe WebGPU, zwykle gdy jej proces graficzny dopiero wstaje. Bez ponawiania
+// gra na cala sesje zostalaby ze schematem. Odpowiedz pusta to zwykle brak obslugi, wiec probujemy tylko raz wiecej.
+if (navigator.gpu && !location.search.includes('gl')) {
+  for (let i = 0, none = 0; i < 10 && none < 2; i++) {
+    try { if (await navigator.gpu.requestAdapter()) break; none++; } catch (e) { console.info('WebGPU: ponawiam', String(e)); }
+    await new Promise(r => setTimeout(r, 300));
+  }
+}
 try {
   await init();
 } catch (e) {
