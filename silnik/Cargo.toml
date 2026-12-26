@@ -5,8 +5,9 @@ edition = "2021"
 
 [dependencies]
 wgpu = "24"
-pollster = "0.4"
+naga = { version = "24", features = ["wgsl-in"] }
 bytemuck = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+pollster = "0.4"
 png = "0.17"

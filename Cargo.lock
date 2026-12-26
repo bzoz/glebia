@@ -1714,6 +1714,7 @@ name = "silnik"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "naga",
  "png",
  "pollster",
  "wgpu",
