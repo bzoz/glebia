@@ -34,7 +34,7 @@ impl View {
     }
     /// Czy trwa cos, co warto ogladac w zwolnionym tempie.
     fn busy(&self) -> bool { self.t.flights.iter().any(|f| matches!(f.phase, Phase::Tube | Phase::Water | Phase::Coast { .. }) || matches!(f.phase, Phase::Burn { t } if t < 1.5)) }
-    fn run(&mut self, dt: f32, shape: f64, live: Option<silnik::Size>) {
+    fn run(&mut self, dt: f32, shape: f64, live: Option<silnik::Setup>) {
         let flying = self.t.flights.iter().any(|f| !matches!(f.phase, Phase::Done(_)));
         let opening = self.t.tubes.iter().any(|q| matches!(q, TubeState::Busy { left, .. } if *left < 3.0));
         let goal = if self.paused { 0.0 } else if self.busy() { 0.45 } else if flying || opening || self.t.crushed.is_some() { self.rate.min(1.0) } else { self.rate };
@@ -60,7 +60,7 @@ impl View {
         self.cam[1] += ((low + top) / 2.0 - self.cam[1]) * k;
         self.cam[0] = t.x;
         // Swiat z czastek ma okno skonczonej wielkosci.
-        if let Some(size) = live { (self.cam[1], self.high) = crate::scene::frame(size, t.depth, self.cam[1], self.high, 1.0 / shape) }
+        if let Some(q) = live { (self.cam[1], self.high) = crate::scene::frame(q.size, t.depth, self.cam[1], self.high, 1.0 / shape) }
     }
 }
 

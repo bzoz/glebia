@@ -6,12 +6,13 @@ use crate::screens::{design, rocket, trial};
 use crate::scene::Scene;
 use crate::shape::Shape;
 use crate::ui::*;
+use silnik::Setup;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab { Design, Rocket, Trial }
 
 /// Dokladnosci swiata od najlepszej, wszystkie na 240 x 135 m.
-const GRAINS: [silnik::Size; 3] = [silnik::Size { w: 960, h: 540, cell: 0.25 }, silnik::Size { w: 640, h: 360, cell: 0.375 }, silnik::Size { w: 480, h: 270, cell: 0.5 }];
+const GRAINS: [Setup; 4] = [Setup::HIGH, Setup::MEDIUM, Setup::LOW, Setup { per_cell: 2, ..Setup::LOW }];
 
 pub struct App {
     paint: Option<Paint>,
@@ -25,7 +26,7 @@ pub struct App {
     scene: Option<Scene>,
     /// Czy gracz chce widok realistyczny i czy karta go teraz rysuje.
     pub real: bool,
-    pub live: Option<silnik::Size>,
+    pub live: Option<Setup>,
     /// Dokladnosc swiata: 0 najlepsza; spada, gdy karta nie nadaza.
     pub grain: usize,
     /// Sredni czas klatki [s] i ile klatek juz trwa pomiar.
@@ -92,9 +93,9 @@ impl App {
         self.live = (self.real && !self.flat).then(|| GRAINS[self.grain]);
         let f = self.frame(input, w as f32, h as f32, dt);
         let mut under = false;
-        if let (Tab::Trial, Some(size), Some(v)) = (self.tab, self.live, &self.trial) {
-            if self.scene.as_ref().is_some_and(|s| s.size() != size) { self.scene = None }
-            let scene = self.scene.get_or_insert_with(|| Scene::new(&press.device, &press.queue, size));
+        if let (Tab::Trial, Some(setup), Some(v)) = (self.tab, self.live, &self.trial) {
+            if self.scene.as_ref().is_some_and(|s| s.setup != setup) { self.scene = None }
+            let scene = self.scene.get_or_insert_with(|| Scene::new(&press.device, &press.queue, setup));
             scene.step(&v.t, &self.shape, v.spent, dt as f64);
             scene.draw(&v.t, out, press.format, v.field, v.at, (v.cam[1], v.high));
             under = true;
@@ -103,7 +104,7 @@ impl App {
             if self.pace.1 > 40 { self.pace.0 += (dt - self.pace.0) * if self.pace.1 == 41 { 1.0 } else { 0.03 } }
             if self.pace.1 > 130 && self.pace.0 > 1.0 / 33.0 {
                 let slow = std::mem::take(&mut self.pace).0;
-                if self.grain + 1 < GRAINS.len() { self.grain += 1 } else if slow > 1.0 / 18.0 { self.real = false; self.say("Karta nie nadąża za cząstkami, więc wracam do schematu.") }
+                if self.grain + 1 < GRAINS.len() { self.grain += 1 } else if slow > 1.0 / 12.0 { self.real = false; self.say("Karta nie nadąża za cząstkami, więc wracam do schematu.") }
             }
         }
         press.draw(self.paint.as_mut().unwrap(), &f, out, under);
@@ -114,6 +115,7 @@ impl App {
             "gotowiec" => self.open(match rest { "pierwszy" => Project::first(), "fala" => Project::under(), _ => Project::sixteen() }),
             "schemat" => self.real = false,
             "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
+            "ziarno" => self.grain = rest.parse().unwrap(),
             "rejs" => self.trial.as_mut().expect("proba").t.orders.speed = rest.parse::<f64>().unwrap() * KNOT,
             "wybierz" => self.design.chosen = self.sheet.parts.iter().find(|p| p.name == rest).map(|p| p.owner),
             // Sama proba bez rysowania, tyle sekund.

@@ -9,13 +9,14 @@ fn klatka_swiata_jest_szybka() {
     println!("{:?}", ad.get_info());
     let (d, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_limits: wgpu::Limits::default(), ..Default::default() }, None)).expect("urzadzenie");
     let p = Project::under();
-    for size in [silnik::Size::default(), silnik::Size { w: 480, h: 270, cell: 0.5 }] {
+    for setup in [silnik::Setup::HIGH, silnik::Setup::LOW, silnik::Setup { per_cell: 2, ..silnik::Setup::LOW }] {
+        let size = setup.size;
         let mut t = Trial::new(&p, Sea::default());
         t.submerge(30.0);
         let shape = Shape::of(&p, &t.sheet);
         let s = Instant::now();
-        let mut scene = Scene::new(&d, &q, size);
-        println!("{}x{}: budowa {:.0} ms", size.w, size.h, s.elapsed().as_secs_f32() * 1e3);
+        let mut scene = Scene::new(&d, &q, setup);
+        println!("{}x{} po {}: budowa {:.0} ms", size.w, size.h, setup.per_cell, s.elapsed().as_secs_f32() * 1e3);
         let tex = d.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: 1600, height: 900, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] });
         let view = tex.create_view(&Default::default());
         let (mut cpu, mut all) = (vec![], vec![]);

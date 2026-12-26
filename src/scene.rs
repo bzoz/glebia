@@ -5,7 +5,7 @@ use crate::art::{Artist, Missile, Mood, Pose};
 use crate::draw::Eye;
 use crate::model::{trial::*, *};
 use crate::shape::{Shape, WALL};
-use silnik::{Blast, Burst, Light, Matter, Mote, Size, Solid, Source, View, World};
+use silnik::{Blast, Burst, Light, Matter, Mote, Setup, Size, Solid, Source, View, World};
 
 /// Ile metrow powietrza widac nad morzem, gdy okret jest plytko, i ile wody najmniej pod oknem nad okretem.
 const SKY: f64 = 62.0;
@@ -16,6 +16,7 @@ pub struct Scene {
     artist: Artist,
     /// Kazda pokrywa otwiera sie i zamyka plynnie.
     lids: Vec<f32>,
+    pub setup: Setup,
     size: Size,
     solids: Vec<Solid>,
     /// Okno w oczkach: lewy gorny rog w ukladzie swiata (x w prawo, y w dol od lustra).
@@ -45,12 +46,12 @@ pub fn frame(size: Size, depth: f64, mid: f64, high: f64, aspect: f64) -> (f64, 
 }
 
 impl Scene {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, size: Size) -> Scene {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, setup: Setup) -> Scene {
+        let size = setup.size;
         let n = (size.w * size.h) as usize;
         let artist = Artist::new(device, queue, size.w * 2, size.h * 2);
-        Scene { world: World::new(device, queue, size), artist, lids: vec![], size, solids: vec![Solid::default(); n], corner: [0; 2], gone: 0.0, last: None, rockets: vec![], seen: 0, wet: vec![], spin: 0.0 }
+        Scene { world: World::with(device, queue, setup), artist, lids: vec![], setup, size, solids: vec![Solid::default(); n], corner: [0; 2], gone: 0.0, last: None, rockets: vec![], seen: 0, wet: vec![], spin: 0.0 }
     }
-    pub fn size(&self) -> Size { self.size }
     pub fn stats(&self) -> silnik::Stats { self.world.stats() }
 
     /// Okret w metrach okna.
