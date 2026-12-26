@@ -212,7 +212,10 @@ fn left(a: &mut App, u: &mut Ui, b: R) {
     let entry = |u: &mut Ui, y: &mut f32, name: &str, detail: &str, on: bool| {
         let r = [10.0 * s, *y, 205.0 * s, 30.0 * s];
         if on { u.p.rect(r[0], r[1], r[2], r[3], 6.0 * s, u.l.deep); u.p.frame(r[0], r[1], r[2], r[3], 6.0 * s, 1.5 * s, ACCENT) } else if u.over(r) { u.p.rect(r[0], r[1], r[2], r[3], 6.0 * s, u.l.edge) }
-        u.text(r[0] + 12.0 * s, r[1] + 20.0 * s, name, 14.5, Medium, u.l.text);
+        // Dluga nazwa przy duzej masie dostaje mniejsza czcionke.
+        let free = r[2] - 30.0 * s - u.p.width(detail, 12.5 * s, Regular);
+        let px = 14.5 * (free / u.p.width(name, 14.5 * s, Medium)).min(1.0);
+        u.text(r[0] + 12.0 * s, r[1] + 20.0 * s, name, px, Medium, u.l.text);
         u.right(r[0] + r[2] - 10.0 * s, r[1] + 20.0 * s, detail, 12.5, Regular, u.l.sub);
         *y += 32.0 * s;
         u.hit(r, name)

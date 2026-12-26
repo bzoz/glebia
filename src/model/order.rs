@@ -75,9 +75,10 @@ pub struct Order {
 
 /// Progi Oszczedny: najtanszy znaleziony projekt, ktory spelnia liczby celow przy najmniejszym reaktorze 30 MW, poszyciu 12 mm
 /// i zezie z gotowca, plus jedna trzecia roznicy do gotowca, w gore do 5 mln. Najtanszy i gotowiec: 151 i 188, 183 i 246 (kiosk),
-/// 152 i 187, 159 i 238, 186 i 310 (cisza), 260 i 377 (osiem), 405 i 535 (szesnascie, do 19,5 w.).
+/// 152 i 187, 159 i 238, 186 i 310 (cisza), 260 i 377 (osiem), 405 i 535 (szesnascie, do 19,5 w.),
+/// 410 i 638 (daleko).
 /// O cenie decyduje reaktor: 1 MW to ok. 1,6 mln razem z maszynownia i krotszym kadlubem.
-pub const ALL: [Order; 7] = [
+pub const ALL: [Order; 8] = [
     Order {
         id: "zanurzenie",
         name: "Pierwsze zanurzenie",
@@ -194,6 +195,23 @@ pub const ALL: [Order; 7] = [
         thrifty: 450.0,
         sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 500.0 },
         after: Some("osiem"),
+        basin: None,
+    },
+    Order {
+        id: "daleko",
+        name: "Daleki kwadrat",
+        brief: "Kwadrat poligonu leży 4500 km stąd, a strzelać trzeba głębiej niż dotąd. Potrzebujesz lepszego paliwa i mocniejszej stali.",
+        goals: [
+            Goal { text: "Zejdź na 300 m, a kadłub nie trzeszczy", need: Need::Proof { depth: 300.0, knots: 0.0 } },
+            Goal { text: "Wyślij 16 rakiet na 4500 km w 10 min, z 40 m", need: Need::Volley { count: 16, hatch: 40.0, drift: 5.0, km: 4500.0, within: 600.0 } },
+            Goal { text: "W czasie salwy trzymaj głębokość ±5 m", need: Need::Steady { count: 16, pitch: f64::INFINITY, drift: 5.0, within: f64::INFINITY } },
+        ],
+        // Odstep 10 s: od dziobu okret pochyla sie o 0,57 stopnia, na zmiane o 0,13. Glebokosc trzyma dopiero przy ok. 10 wezlach.
+        feat: Goal { text: "Cała salwa w 3 min, pochylenie do 0,3°", need: Need::Steady { count: 16, pitch: 0.3, drift: 5.0, within: 180.0 } },
+        budget: 690.0,
+        thrifty: 490.0,
+        sea: Sea { wave: Wave { height: 3.0, period: 8.0 }, bottom: 500.0 },
+        after: Some("szesnascie"),
         basin: None,
     },
 ];
@@ -411,6 +429,21 @@ impl Order {
                 p
             }
             "szesnascie" => Project::sixteen(),
+            "daleko" => {
+                let mut p = Project::base(
+                    self.name,
+                    Hull { diameter: 10.5, length: 73.0, plate: 0.035, steel: Steel::C, gap: 0.0, bulkheads: 6 },
+                    80.0,
+                    Grade::Standard,
+                    (2, 8, Tube { launch: Launch::Gas, wet: false, pressure: 1100.0 }),
+                    Rocket { diameter: 1.4, stages: vec![Stage { fuel: Fuel::Solid2, length: 5.5, burn: 60.0 }, Stage { fuel: Fuel::Solid2, length: 1.9, burn: 60.0 }], payload: 600.0, fuel_at_sea: false },
+                    [150.0, 0.8, 20.0, 100.0],
+                );
+                p.boat.big_sonar = true;
+                p.boat.hover = true;
+                let _ = p.balance();
+                p
+            }
             _ => Project::under(),
         }
     }

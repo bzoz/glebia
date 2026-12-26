@@ -1,4 +1,4 @@
-//! Zamowienia z docs/projekt.md, czesc 5, od "Trzech z kiosku" do "Szesnastu": wzorzec i drugi, inny projekt zaliczaja,
+//! Zamowienia z docs/projekt.md, czesc 5, od "Trzech z kiosku" do "Dalekiego kwadratu": wzorzec i drugi, inny projekt zaliczaja,
 //! a oczywisty zly wybor nie.
 use glebia::model::{boat::*, order::*, report::*, salvo, trial::*, *};
 
@@ -77,6 +77,13 @@ fn sixteen(p: &Project, v: f64) -> Try {
     q.dive(210.0, 20.0);
     q.go(300.0, |_| false);
     q.hatch(30.0, v);
+    q.salvo();
+    q
+}
+fn far(p: &Project, v: f64) -> Try {
+    let mut q = Try::new("daleko", p);
+    q.dive(300.0, 6.0);
+    q.hatch(40.0, v);
     q.salvo();
     q
 }
@@ -186,6 +193,30 @@ fn szesnascie() {
     let p = build("Wolny", order("szesnascie").starter(), 10.0, 30.0, 36.0, Grade::Standard, Grade::Standard);
     let (m, r) = sixteen(&p, 4.0).end();
     assert!(m == NONE && r.owner == p.boat.sections.iter().find(|s| matches!(s.kind, SectionKind::Reactor { .. })).map(|s| Owner::Section(s.id)));
+}
+#[test]
+fn daleki_kwadrat() {
+    let o = order("daleko").starter();
+    assert_eq!(far(&o, 4.0).end().0, medals(true, false, false));
+    // Szybka salwa w ruchu: na zmiane daje Popis, od dziobu tylko zaliczenie.
+    assert_eq!(far(&plan(o.clone(), 2, 10.0), 10.0).end().0, medals(true, false, true));
+    assert_eq!(far(&plan(o.clone(), 0, 10.0), 10.0).end().0, medals(true, false, false));
+    // Krotka rakieta na drogim paliwie miesci sie w waskim kadlubie z tanszej stali.
+    let mut p = o.clone();
+    p.boat.hull.steel = Steel::B;
+    p.boat.big_sonar = false;
+    p.rocket = Rocket { diameter: 1.2, stages: vec![Stage { fuel: Fuel::Solid3, length: 4.0, burn: 60.0 }, Stage { fuel: Fuel::Solid3, length: 1.4, burn: 60.0 }], payload: 600.0, fuel_at_sea: false };
+    let p = build("Krotka rakieta", p, 9.0, 38.0, 30.0, Grade::Light, Grade::Light);
+    assert_eq!(far(&plan(p, 1, 30.0), 4.0).end().0, medals(true, true, false));
+    // Okret nr 8 trzeszczy na tej glebokosci, a jego rakieta nie dolatuje.
+    let old = order("szesnascie").starter();
+    let mut q = Try::new("daleko", &old);
+    q.dive(300.0, 6.0);
+    assert!(q.end().0 == NONE && !q.run.goals[0].done());
+    let mut q = Try::new("daleko", &old);
+    q.hatch(40.0, 4.0);
+    q.salvo();
+    assert!(q.end().0 == NONE && !q.run.goals[1].done());
 }
 /// Cele licza sie w kazdej klatce, takze po dlugim rejsie i pelnej salwie.
 #[test]

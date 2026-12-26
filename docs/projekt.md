@@ -585,11 +585,13 @@ Trzeci projekt z tabeli zdobywa medal Oszczędny, a Popis („przez cieśninę z
 | # | Zlecenie | Cele | Wzorzec → budżet | Nowe | Czego uczy |
 |---|---|---|---|---|---|
 | 9 | **Pod lodem** | Przebij 1 m lodu, wystrzel 4 rakiety w 6 min, wróć pod lód | 540 → 580 | wzmocniony kiosk, lód | Siła wyporu |
-| 10 | **Daleki kwadrat** | 16 rakiet po 4500 km z 40 m, próba 300 m | 649 → 700 | stal C, Stałe II | Zapas prędkości, udział masy |
+| 10 | **Daleki kwadrat** | 16 rakiet po 4500 km z 40 m w 10 min, głębokość ±5 m, próba 300 m | 638 → 690 | stal C, Stałe II | Zapas prędkości, udział masy |
 | 11 | **Cichy olbrzym** | 24 rakiety po 7500 km z 40 m w 12 min, przy 5 węzłach słychać najdalej 160 m, próba 280 m | 1481 → 1600 | reaktor cichy, tratwa, Stałe III, trzy człony | Skala |
 | 12 | **Rejs mistrzowski** | Własny okręt, 16+ rakiet po 7000 km. Cała trasa: głębokość, cieśnina, lód, salwa w fali 5 m, dwie niespodzianki | bez limitu, punkty za cenę | tytan | Egzamin i tablica rekordów |
 
 Wzorce 1–8, 10 i 11 mieszczą się i ważą tyle, ile trzeba. Samą salwę symulowałem tylko w nr 6 i 8. W nr 6 pompa 0,3 t/s gubi 6,9 m głębokości, a 0,5 t/s tylko 3,0 m, przy suchych rurach i odstępie 45 s [W]. Wzorzec 9 to okręt nr 8 z kioskiem. Zlecenia 12 nikt jeszcze nie policzył.
+
+Nr 10 jest w grze zaraz po nr 8 [W]: okręt z krótką rakietą na Stałym III, kadłubem 9 m ze stali B i lekką maszyną zalicza go za 410 mln, a Popis (salwa w 3 min, pochylenie do 0,3°) wymaga ok. 10 węzłów i strzelania na zmianę z obu końców.
 
 Do każdego wzorca trzeba w repo testu: zalicza zlecenie w modelu, a **drugi, inny projekt też**.
 
