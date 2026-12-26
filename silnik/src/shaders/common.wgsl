@@ -11,7 +11,9 @@ struct Env {
     level: f32, kq: f32, ratio: f32, wind: f32,
     night: f32, qscale: f32, nsrc: u32, nspawn: u32,
     scroll: vec2f, carry: f32, pull: f32,
-    ride_dt: f32, spill: f32, hue: f32, spare_: f32,
+    ride_dt: f32, spill: f32,
+    unit: f32,                        // oczko / 0,25 m: stale strojone na pelnej siatce skaluja sie przez to
+    per: f32,                         // czastek wody w pelnym oczku
     waves: array<vec4f, 6>,           // amplituda, liczba falowa, czestosc, faza
     src: array<Src, 64>,
 };

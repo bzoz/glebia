@@ -50,7 +50,7 @@ fn carry(@builtin(global_invocation_id) id: vec3u) {
     let fl = textureSampleLevel(flow_tex, samp, p / size(), 0.0);
     let calm = wave(p.x, max(p.y - env.level, 0.0)).yz * env.cell;
     let rush = length(fl.xy - select(vec2f(0.0), calm, env.level > 0.0 && mt.w < 0.5));
-    let n = vnoise(p * 0.9 + vec2f(f32(env.frame) * 0.31, f32(env.frame) * -0.17));
+    let n = vnoise(p * env.unit * 0.9 + vec2f(f32(env.frame) * 0.31, f32(env.frame) * -0.17));
     f.x += edge * smoothstep(1.6, 9.0, rush) * (0.2 + 1.5 * n * n) * 7.0 * env.dt;
     let deep = smoothstep(0.6, 0.95, above);
     f.x *= exp(-mix(0.32, 0.55, deep) * env.dt);
@@ -84,7 +84,7 @@ fn react(@builtin(global_invocation_id) id: vec3u) {
     if (textureLoad(solid_tex, cell, 0).z > 0) { textureStore(gas_out, id.xy, vec4f(0.0)); return; }
     let mt = textureSampleLevel(matter_tex, samp, p / size(), 0.0);
     let dt = env.dt * 60.0;
-    let n = vnoise(p * 0.24 + vec2f(f32(env.frame) * 0.13, -f32(env.frame) * 0.07));
+    let n = vnoise(p * env.unit * 0.24 + vec2f(f32(env.frame) * 0.13, -f32(env.frame) * 0.07));
     for (var k = 0u; k < env.nsrc; k++) {
         let s = env.src[k];
         if (s.kind < 0.5) { continue; }
@@ -93,7 +93,7 @@ fn react(@builtin(global_invocation_id) id: vec3u) {
         if (e < 1.0) { g = max(g, s.gas * (0.55 + 0.9 * n) * smoothstep(1.0, -0.5, e)); }
     }
     // Stygniecie: zar zamienia sie w dym, nierowno, z zylami ognia.
-    let spot = 0.55 + 3.0 * smoothstep(0.42, 0.72, vnoise(p * 0.055 + vec2f(f32(env.frame) * 0.004, f32(env.frame) * 0.02)) * 0.7 + n * 0.3);
+    let spot = 0.55 + 3.0 * smoothstep(0.42, 0.72, vnoise(p * env.unit * 0.055 + vec2f(f32(env.frame) * 0.004, f32(env.frame) * 0.02)) * 0.7 + n * 0.3);
     let cool = min(g.w * (1.0 - exp(-(0.020 + 0.026 * g.w) * spot * dt)) + 0.003 * dt, g.w);
     g.y += cool * 0.32 * smoothstep(0.1, 0.5, g.w);
     g.w -= cool;
@@ -104,7 +104,7 @@ fn react(@builtin(global_invocation_id) id: vec3u) {
     g.x *= 1.0 - (0.0022 + 0.006 * smoothstep(0.4, 0.0, g.x)) * dt;
     g.y *= 1.0 - (0.0012 + 0.003 * smoothstep(0.3, 0.0, g.y)) * dt;
     g.z *= 1.0 - 0.004 * dt;
-    let edge = min(min(p.x, f32(env.w) - p.x), p.y);
+    let edge = min(min(p.x, f32(env.w) - p.x), p.y) * env.unit;
     g *= 1.0 - 0.10 * smoothstep(12.0, 0.0, edge) * min(dt, 1.0);
     textureStore(gas_out, id.xy, clamp(g, vec4f(0.0), vec4f(2.0, 2.0, 1.5, 3.0)));
 }

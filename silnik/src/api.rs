@@ -15,6 +15,27 @@ impl Default for Size {
     }
 }
 
+/// Dokladnosc swiata. Ruch wody jest strojony w metrach, wiec wszystkie trzy wygladaja tak samo, tylko grubiej.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Setup {
+    pub size: Size,
+    /// Czastek wody w pelnym oczku, 2..=4. Mniej to mniej pamieci i liczenia, ale bardziej ziarnista powierzchnia.
+    pub per_cell: u32,
+}
+impl Setup {
+    /// 960 x 540 po 0,25 m, do ok. 2 mln czastek, gdy caly swiat jest pod woda.
+    pub const HIGH: Setup = Setup { size: Size { w: 960, h: 540, cell: 0.25 }, per_cell: 4 };
+    /// 640 x 360 po 0,375 m.
+    pub const MEDIUM: Setup = Setup { size: Size { w: 640, h: 360, cell: 0.375 }, per_cell: 4 };
+    /// 480 x 270 po 0,5 m: telefony i karty wbudowane. Kadlub w masce musi miec tu 1 m.
+    pub const LOW: Setup = Setup { size: Size { w: 480, h: 270, cell: 0.5 }, per_cell: 4 };
+}
+impl Default for Setup {
+    fn default() -> Self {
+        Setup::HIGH
+    }
+}
+
 pub const OPEN: i16 = 0;
 pub const INTERIOR: i16 = -1;
 pub const STEEL: i16 = 1;

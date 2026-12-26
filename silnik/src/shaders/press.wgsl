@@ -146,14 +146,18 @@ fn beta(@builtin(local_invocation_index) l: u32) {
     workgroupBarrier();
     if (l == 0u) {
         let rz = all_();
-        sc[4] = select(0.0, rz / max(sc[1], 1e-30), sc[1] > 1e-20);
+        // Gdy reszta spadla do bledu zaokraglen, dalej juz nie poprawiamy: iloraz dwoch zer wysadzilby caly swiat.
+        sc[4] = select(0.0, clamp(rz / max(sc[1], 1e-30), 0.0, 4.0), sc[1] > 1e-16 && rz > 1e-16);
         sc[0] = rz;
         sc[1] = rz;
     }
 }
 @compute @workgroup_size(64)
 fn aim(@builtin(global_invocation_id) id: vec3u) {
-    if (id.x < lev.n) { dir[id.x] = z[id.x] + sc[4] * dir[id.x]; }
+    if (id.x >= lev.n) { return; }
+    var d = z[id.x];
+    if (sc[4] > 0.0) { d += sc[4] * dir[id.x]; }
+    dir[id.x] = d;
 }
 @compute @workgroup_size(8, 8)
 fn apply(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) l: u32, @builtin(workgroup_id) g: vec3u) {
@@ -183,12 +187,12 @@ fn length_(@builtin(local_invocation_index) l: u32) {
     if (l == 0u) {
         let d = all_();
         sc[2] = d;
-        sc[3] = select(0.0, sc[0] / max(d, 1e-30), d > 1e-20);
+        sc[3] = select(0.0, clamp(sc[0] / max(d, 1e-30), 0.0, 8.0), d > 1e-16 && sc[0] > 1e-16);
     }
 }
 @compute @workgroup_size(64)
 fn go(@builtin(global_invocation_id) id: vec3u) {
-    if (id.x < lev.n) { q[id.x] += sc[3] * dir[id.x]; rr[id.x] -= sc[3] * ad[id.x]; }
+    if (id.x < lev.n && sc[3] > 0.0) { q[id.x] += sc[3] * dir[id.x]; rr[id.x] -= sc[3] * ad[id.x]; }
 }
 @compute @workgroup_size(1)
 fn begin() { sc[1] = 0.0; sc[4] = 0.0; }

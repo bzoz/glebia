@@ -37,11 +37,12 @@ fn bayer(p: vec2i) -> f32 {
 // Prawie ostre progi: raster tylko na waskiej granicy miedzy tonami.
 fn bands(v: f32, n: f32, p: vec2i) -> f32 { return floor(v * n + 0.5 + (bayer(p) - 0.5) * 0.35) / n; }
 
-const MOON = vec2f(1480.0, 120.0);
-
+// Tlo rysujemy w pikselach pelnej siatki (8 na metr), zeby na mniejszej nic nie uroslo.
+fn canvas() -> vec2f { return scene() * env.unit; }
+fn shore() -> f32 { return env.level * 2.0 * env.unit; }
 fn heaven(p: vec2i, light: vec3f) -> vec3f {
-    let f = vec2f(p);
-    let sea = max(env.level * 2.0, 40.0);
+    let f = vec2f(p) * env.unit;
+    let sea = max(shore(), 40.0);
     let y = clamp(f.y / sea, 0.0, 1.0);
     let k = bands(y, 22.0, p);
     var dark = mix(vec3f(0.030, 0.050, 0.105), vec3f(0.065, 0.165, 0.235), smoothstep(0.0, 0.5, k));
@@ -53,7 +54,7 @@ fn heaven(p: vec2i, light: vec3f) -> vec3f {
     let star = hash(f + 0.5);
     if (star > 0.9985 && y < 0.6) { col += vec3f(0.30, 0.38, 0.42) * env.night * (1.0 - y / 0.6) * hash(f.yx) * (0.7 + 0.3 * sin(env.time * 2.0 + star * 9e4)); }
     // Ksiezyc albo slonce.
-    let m = f - vec2f(scene().x * 0.77, 120.0 + look.pan.y * -0.02);
+    let m = f - vec2f(canvas().x * 0.77, 120.0 + look.pan.y * -0.02);
     let md = length(m);
     if (md < 31.0) {
         let crater = vnoise(m * 0.13 + 40.0) * 0.7 + vnoise(m * 0.33 + 9.0) * 0.3;
@@ -80,9 +81,9 @@ fn heaven(p: vec2i, light: vec3f) -> vec3f {
         let l = f32(n);
         let x = f.x + floor(look.pan.x * (0.10 + 0.15 * l) + env.time * (3.0 + 3.0 * l));
         let up = 13.0 - 6.0 * l + (vnoise(vec2f(x * (0.030 - 0.006 * l), env.time * 0.25 + l * 7.0)) - 0.5) * (5.0 + 5.0 * l);
-        let d = f.y - (env.level * 2.0 - up);
+        let d = f.y - (shore() - up);
         if (d > 0.0) {
-            let glint = step(0.80, vnoise(vec2f(x * 0.11, f.y * 0.9 - env.time * 0.7 + l * 5.0))) * exp(-abs(f.x - scene().x * 0.77) / 130.0);
+            let glint = step(0.80, vnoise(vec2f(x * 0.11, f.y * 0.9 - env.time * 0.7 + l * 5.0))) * exp(-abs(f.x - canvas().x * 0.77) / 130.0);
             let a = mix(vec3f(0.42, 0.62, 0.68), vec3f(0.26, 0.38, 0.40), env.night) * (1.0 - 0.24 * l);
             col = lin(a) * select(1.0, 1.35, d < 1.5) + glint * lin(vec3f(0.75, 0.80, 0.70)) * 0.7 + light * 0.05;
         }
@@ -92,8 +93,8 @@ fn heaven(p: vec2i, light: vec3f) -> vec3f {
 
 // Glebia: swiatlo z gory, lawice, drobiny i dno. Blizsze przesuwa sie szybciej.
 fn deep(p: vec2i, light: vec3f) -> vec3f {
-    let f = vec2f(p);
-    let under = max(f.y - env.level * 2.0, 0.0) * env.cell * 0.5;    // metry pod lustrem
+    let f = vec2f(p) * env.unit;
+    let under = max(f.y - shore(), 0.0) * 0.125;    // metry pod lustrem
     let k = bands(clamp(under / 90.0, 0.0, 1.0), 30.0, p);
     let day = 1.0 + 0.9 * (1.0 - env.night);
     var col = mix(vec3f(0.095, 0.400, 0.470), vec3f(0.050, 0.225, 0.330), smoothstep(0.0, 0.30, k));
@@ -116,7 +117,7 @@ fn deep(p: vec2i, light: vec3f) -> vec3f {
     for (var n = 0; n < 2; n++) {
         let l = f32(n);
         let x = f.x + floor(look.pan.x * (0.10 + 0.16 * l));
-        let top = scene().y - 120.0 + 70.0 * l - vnoise(vec2f(x * 0.0045, 3.0 + 9.0 * l)) * 130.0 - vnoise(vec2f(x * 0.026, 11.0 + l)) * 20.0;
+        let top = canvas().y - 120.0 + 70.0 * l - vnoise(vec2f(x * 0.0045, 3.0 + 9.0 * l)) * 130.0 - vnoise(vec2f(x * 0.026, 11.0 + l)) * 20.0;
         if (f.y > top) { col = mix(vec3f(0.032, 0.108, 0.175), vec3f(0.018, 0.064, 0.112), l) * (1.0 + 0.5 * bands(clamp(1.0 - (f.y - top) / 60.0, 0.0, 1.0), 4.0, p)) * mix(1.0, 0.4, smoothstep(90.0, 420.0, under)); }
     }
     // Drobiny.
@@ -133,7 +134,7 @@ fn deep(p: vec2i, light: vec3f) -> vec3f {
 
 // Wnetrze okretu, gdy gra nie poda wlasnego tla.
 fn room(p: vec2i) -> vec3f {
-    let f = vec2f(p) + look.pan;
+    let f = vec2f(p) * env.unit + look.pan;
     let plate = floor(f / vec2f(56.0, 40.0));
     let e = f - plate * vec2f(56.0, 40.0);
     var v = 0.42 + 0.20 * vnoise(f * 0.05) + 0.10 * hash(floor(f / 2.0)) + 0.06 * hash(plate);
@@ -142,7 +143,7 @@ fn room(p: vec2i) -> vec3f {
     return lin(mix(vec3f(0.31, 0.33, 0.30), vec3f(0.36, 0.23, 0.16), rust * 0.7) * bands(clamp(v, 0.0, 1.0), 6.0, p) * 1.25);
 }
 fn metal(p: vec2i, kind: i32) -> vec3f {
-    let f = vec2f(p) + look.pan;
+    let f = vec2f(p) * env.unit + look.pan;
     let grain = 0.55 + 0.25 * vnoise(f * 0.21) + 0.16 * hash(f);
     let rust = smoothstep(0.52, 0.72, fbm(f * 0.045 + 9.0));
     var c = mix(vec3f(0.44, 0.47, 0.49), vec3f(0.47, 0.25, 0.14), rust);
@@ -178,8 +179,8 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
     let drop = !full && grains > 0.0;
     var col: vec3f;
     if (in_ship) { col = room(p) * (0.20 + light); }
-    else if (f32(p.y) < env.level * 2.0 - 22.0 && !full) { col = heaven(p, air); }
-    else if (full || i.at.y * 0.5 > env.level + max(swell, 0.0) + 5.0) { col = deep(p, air); }
+    else if (f32(p.y) < env.level * 2.0 - 22.0 / env.unit && !full) { col = heaven(p, air); }
+    else if (full || i.at.y * 0.5 > env.level + max(swell, 0.0) + 5.0 / env.unit) { col = deep(p, air); }
     else { col = heaven(p, air); }
     if (look.back > 0.5) {
         let b = textureSampleLevel(back_art, samp, uv, 0.0);
@@ -193,7 +194,7 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
         let lit = vec3f(0.36, 0.45, 0.50) * 0.8 + light * 0.75;
         if (full) {
             if (in_ship) {
-                let f = vec2f(p) + look.pan;
+                let f = vec2f(p) * env.unit + look.pan;
                 let v = vnoise(f * 0.09 + vec2f(env.time * 0.5, 0.0)) * 0.5 + vnoise(f * 0.23 - vec2f(0.0, env.time * 0.7)) * 0.5;
                 let body = lin(mix(vec3f(0.055, 0.215, 0.375), vec3f(0.115, 0.400, 0.580), bands(v, 4.0, p)));
                 col = mix(col, body * (0.35 + light), 0.80);
@@ -214,9 +215,9 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
         if (drop) { col = mix(col, lin(vec3f(0.62, 0.82, 0.86)) * lit * 1.25, 0.72); }
         // Napowietrzenie: mleczny turkus, na lustrze biala piana.
         if (foam > 0.02 && (full || drop)) {
-            let grain = vnoise(vec2f(p) * 0.30 + look.pan * 0.3) * 0.5 + vnoise(vec2f(p) * 0.75) * 0.25 + 0.55;
+            let grain = vnoise(vec2f(p) * env.unit * 0.30 + look.pan * 0.3) * 0.5 + vnoise(vec2f(p) * env.unit * 0.75) * 0.25 + 0.55;
             let f = bands(clamp(foam * grain, 0.0, 1.0), 6.0, p);
-            let near_top = smoothstep(0.98, 0.60, amount(uv - vec2f(0.0, 5.0) * px));
+            let near_top = smoothstep(0.98, 0.60, amount(uv - vec2f(0.0, 5.0 / env.unit) * px));
             let tint = mix(lin(vec3f(0.24, 0.58, 0.64)), lin(vec3f(0.86, 0.94, 0.95)), max(near_top, smoothstep(0.45, 1.0, f)));
             let n = clamp(g1 * 2.0, vec2f(-1.0), vec2f(1.0));
             col = mix(col, tint * lit * (1.0 + 0.3 * dot(n, moon)), f * mix(0.60, 0.88, near_top));
@@ -251,12 +252,14 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
     let s2 = vec4f(1.7, 3.0, 1.8, 0.0);
     let thick = dot(gas, s2);
     if (thick > 0.03 && !covered) {
+        let n4 = 4.0 / env.unit;
+        let n14 = 14.0 / env.unit;
         let h1 = vec2f(
-            dot(textureSampleLevel(gas_tex, samp, uv - vec2f(4.0, 0.0) * px, 0.0) - textureSampleLevel(gas_tex, samp, uv + vec2f(4.0, 0.0) * px, 0.0), s2),
-            dot(textureSampleLevel(gas_tex, samp, uv - vec2f(0.0, 4.0) * px, 0.0) - textureSampleLevel(gas_tex, samp, uv + vec2f(0.0, 4.0) * px, 0.0), s2));
+            dot(textureSampleLevel(gas_tex, samp, uv - vec2f(n4, 0.0) * px, 0.0) - textureSampleLevel(gas_tex, samp, uv + vec2f(n4, 0.0) * px, 0.0), s2),
+            dot(textureSampleLevel(gas_tex, samp, uv - vec2f(0.0, n4) * px, 0.0) - textureSampleLevel(gas_tex, samp, uv + vec2f(0.0, n4) * px, 0.0), s2));
         let h2 = vec2f(
-            dot(textureSampleLevel(gas_tex, samp, uv - vec2f(14.0, 0.0) * px, 0.0) - textureSampleLevel(gas_tex, samp, uv + vec2f(14.0, 0.0) * px, 0.0), s2),
-            dot(textureSampleLevel(gas_tex, samp, uv - vec2f(0.0, 14.0) * px, 0.0) - textureSampleLevel(gas_tex, samp, uv + vec2f(0.0, 14.0) * px, 0.0), s2));
+            dot(textureSampleLevel(gas_tex, samp, uv - vec2f(n14, 0.0) * px, 0.0) - textureSampleLevel(gas_tex, samp, uv + vec2f(n14, 0.0) * px, 0.0), s2),
+            dot(textureSampleLevel(gas_tex, samp, uv - vec2f(0.0, n14) * px, 0.0) - textureSampleLevel(gas_tex, samp, uv + vec2f(0.0, n14) * px, 0.0), s2));
         let g = h1 * 0.5 + h2 * 0.6;
         let n = g / (length(g) + 1.1);
         let share = vec3f(gas.x * 1.7, gas.y * 3.0, gas.z * 1.8) / thick;
@@ -315,14 +318,14 @@ fn final_fs(i: FV) -> @location(0) vec4f {
         // Fala uderzeniowa ugina obraz jak soczewka.
         let d = w - look.flash.xy * 2.0;
         let r = length(d) + 0.01;
-        let k = (r - look.flash.z - 1240.0 * (1.0 - exp(-look.flash.w * 1.9))) / 22.0;
-        w -= d / r * k * exp(-k * k) * 14.0 * exp(-look.flash.w * 3.0);
+        let k = (r - look.flash.z - 1240.0 / env.unit * (1.0 - exp(-look.flash.w * 1.9))) / 22.0 * env.unit;
+        w -= d / r * k * exp(-k * k) * 14.0 / env.unit * exp(-look.flash.w * 3.0);
     }
     let t = w - 0.5;
     let uv = (floor(t) + 0.5 + clamp((fract(t) - 0.5) * max(look.scale, 1.0) + 0.5, vec2f(0.0), vec2f(1.0))) / scene();
     var col = textureSampleLevel(tex_a, samp, uv, 0.0).rgb + textureSampleLevel(tex_b, samp, w / scene(), 0.0).rgb * 0.42;
     let out = max(max(-w, w - scene()), vec2f(0.0));
-    col *= exp(-max(out.x, out.y) / 200.0);
+    col *= exp(-max(out.x, out.y) / 200.0 * env.unit);
     let q = rel / look.field.zw - 0.5;
     col *= 1.0 - dot(q, q) * 0.45;
     return vec4f(shoulder(col, look.top) * look.white, 1.0);

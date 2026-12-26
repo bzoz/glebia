@@ -10,7 +10,8 @@ use std::sync::Arc;
 const G: f32 = 9.81;
 /// Gestosc gazu wzgledem wody w rachunku bezwladnosci. Prawdziwe 1/800 zle warunkuje uklad, a roznicy nie widac.
 const RATIO: f32 = 0.02;
-const PER_CELL: f32 = 4.0;
+/// Rozklad czastek w swiezym oczku; przy mniejszej liczbie bierzemy poczatek listy.
+const PLACES: [[f32; 2]; 4] = [[0.25, 0.25], [0.75, 0.75], [0.75, 0.25], [0.25, 0.75]];
 const SOURCES: usize = 64;
 const PROBES: usize = 64;
 const SPAWNS: usize = 80;
@@ -53,8 +54,8 @@ pub(crate) struct Env {
     pull: f32,
     ride_dt: f32,
     spill: f32,
-    hue: f32,
-    spare: f32,
+    unit: f32,
+    per: f32,
     waves: [[f32; 4]; 6],
     src: [Src; SOURCES],
 }
@@ -196,10 +197,16 @@ pub(crate) const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 impl World {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, size: Size) -> World {
+        World::with(device, queue, Setup { size, ..Setup::HIGH })
+    }
+
+    pub fn with(device: &wgpu::Device, queue: &wgpu::Queue, setup: Setup) -> World {
+        let size = setup.size;
+        let per_cell = setup.per_cell.clamp(2, 4) as f32;
         assert!(size.w % 2 == 0 && size.h % 2 == 0 && size.w >= 64 && size.h >= 64, "rozmiar parzysty, od 64 oczek");
         let (w, h) = (size.w, size.h);
         let n = (w * h) as u64;
-        let cap = (n as f32 * PER_CELL * 1.02) as u32;
+        let cap = (n as f32 * per_cell * 1.02) as u32;
         let mut kit = Kit { device: device.clone(), names: Default::default() };
         let uniform = wgpu::BufferUsages::UNIFORM;
         kit.buffer("env", std::mem::size_of::<Env>() as u64, uniform);
@@ -353,7 +360,7 @@ impl World {
             kit,
             queue: queue.clone(),
         };
-        world.env = Env { w: w as i32, h: h as i32, cell: size.cell, g: G / size.cell, ratio: RATIO, pull: 0.10, ..Zeroable::zeroed() };
+        world.env = Env { w: w as i32, h: h as i32, cell: size.cell, g: G / size.cell, ratio: RATIO, pull: 0.10, unit: size.cell / 0.25, per: per_cell, ..Zeroable::zeroed() };
         world.set_sea(Sea::default());
         world.reset(None);
         world
@@ -373,12 +380,12 @@ impl World {
                 Level { coarsen: p("coarsen", coarse, i), pre: p("pre", grid(l), i), restrict: p("restrict_", coarse, i), black: p("post_black", half, i), red: p("post_red", half, i) }
             })
             .collect();
-        // dot_rz liczy grupy po kolei, apply w kratke: liczba czesci to wieksza z nich.
+        // dot_rz i apply pisza do tych samych czesci sumy, wiec musza miec tyle samo grup: inaczej zostaja stare.
         Press {
             levels,
             bottom: p("bottom", [1, 1, 1], levs.len() - 1),
             begin: p("begin", [1, 1, 1], 0),
-            dot: p("dot_rz", line, 0),
+            dot: p("dot_rz", [top.groups, 1, 1], 0),
             beta: p("beta", [1, 1, 1], 0),
             aim: p("aim", line, 0),
             apply: p("apply", grid(&top), 0),
@@ -409,6 +416,7 @@ impl World {
         if let Some(f) = fill {
             assert_eq!(f.len(), w * h);
         }
+        let per = self.env.per as usize;
         let mut parts: Vec<[f32; 4]> = Vec::with_capacity(self.cap as usize);
         let mut twist: Vec<[f32; 4]> = Vec::with_capacity(self.cap as usize);
         let mut dice = 0x9E37_79B9u32;
@@ -428,11 +436,11 @@ impl World {
                         if m > 0 {
                             continue;
                         }
-                        for k in 0..4usize {
-                            let p = [x as f32 + (k & 1) as f32 * 0.5 + 0.25, y as f32 + (k >> 1) as f32 * 0.5 + 0.25];
-                            let up = waves[x * 2 + (k & 1)];
+                        for (k, at) in PLACES.iter().take(per).enumerate() {
+                            let p = [x as f32 + at[0], y as f32 + at[1]];
+                            let up = waves[x * 2 + (at[0] > 0.5) as usize];
                             let wet = match fill {
-                                Some(f) => f[y * w + x] as usize * 4 > k * 255 + 127,
+                                Some(f) => f[y * w + x] as usize * per > k * 255 + 127,
                                 None => m == 0 && p[1] > self.env.level + up,
                             };
                             if !wet {
@@ -494,7 +502,7 @@ impl World {
 
     /// Ile m2 wody niesie czastka.
     fn per(&self) -> f32 {
-        self.size.cell * self.size.cell / PER_CELL
+        self.size.cell * self.size.cell / self.env.per
     }
 
     pub fn set_sea(&mut self, sea: Sea) {
@@ -536,6 +544,10 @@ impl World {
     pub fn shift(&mut self, cells: [i32; 2]) {
         self.shifted[0] += cells[0];
         self.shifted[1] += cells[1];
+    }
+    /// Rejs bez pradu: przesuwa tylko tlo (gory, chmury, smugi, plankton) o tyle metrow, woda stoi wzgledem okna.
+    pub fn sail(&mut self, by: [f32; 2]) {
+        self.sight.slid(by.map(|m| m * 8.0));
     }
     pub fn add(&mut self, s: Source) {
         if self.sources.len() < SOURCES - 8 {
@@ -589,12 +601,14 @@ impl World {
         }
         let dt = dt.min(0.1);
         self.frame_dt = dt;
-        let n = ((dt * 60.0 - 0.05).ceil() as u32).clamp(1, 4);
+        // Wieksze oczko znosi dluzszy krok: przy 0,5 m wystarcza jeden na 1/30 s.
+        let tick = (self.env.unit / 60.0).clamp(1.0 / 60.0, 1.0 / 30.0);
+        let n = ((dt / tick - 0.05).ceil() as u32).clamp(1, 4);
         for k in 0..n {
             self.substep(dt / n as f32, k == 0, k + 1 == n);
         }
         self.sources.clear();
-        self.sight.slid(self.shifted);
+        self.sight.slid(self.shifted.map(|x| x as f32 * 2.0 * self.env.unit));
         self.shifted = [0, 0];
         if !self.moved {
             self.going = false;
@@ -626,7 +640,7 @@ impl World {
             let v = s.v.map(|v| v / c);
             let at = s.at.map(|a| a / c);
             if s.matter == Matter::Water {
-                self.owed[i] += s.rate * dt / (c * c / PER_CELL);
+                self.owed[i] += s.rate * dt / (c * c / env.per);
                 let whole = self.owed[i].trunc();
                 self.owed[i] -= whole;
                 if whole > 0.0 && spawns.len() < SPAWNS {
@@ -666,9 +680,9 @@ impl World {
         // Okno jedzie: przez brzegi wplywa i wyplywa woda, wiec poziom pilnujemy tym, ile jej dolewamy.
         self.due += poured as f64 - tally.iter().sum::<i32>() as f64;
         if first && env.level > 0.0 {
-            self.due += self.shifted[1] as f64 * self.size.w as f64 * PER_CELL as f64;
+            self.due += self.shifted[1] as f64 * self.size.w as f64 * env.per as f64;
         }
-        env.spill = ((self.stats.particles as f64 - self.due) / (self.size.w as f64 * PER_CELL as f64) * 6.0).clamp(-40.0, 40.0) as f32;
+        env.spill = ((self.stats.particles as f64 - self.due) / (self.size.w as f64 * env.per as f64) * 6.0).clamp(-40.0, 40.0) as f32;
         let extra = if self.shifted != [0, 0] || env.level < 0.0 { self.size.w * 16 + self.size.h * 16 + (self.shifted[0].unsigned_abs() * self.size.h + self.shifted[1].unsigned_abs() * self.size.w) * 4 } else { 0 };
         env.parts = (env.parts + poured + extra).min(self.cap);
         self.queue.write_buffer(self.kit.buf("env"), 0, bytemuck::bytes_of(env));
@@ -829,13 +843,15 @@ impl World {
             s.state.store(0, Ordering::Release);
         }
     }
-    /// Czeka, az wszystkie pomiary wroca. Do testow i nagran.
+    /// Czeka, az wszystkie pomiary wroca. Tylko do testow i nagran; w przegladarce czekac nie wolno.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn sync(&mut self) {
         self.send_back();
         self.kit.device.poll(wgpu::Maintain::Wait);
         self.receive();
     }
     /// Miejsca i predkosci wszystkich czastek wody [m, m/s]; wolne miejsca pominiete. Wolne, tylko do testow.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn dump(&self) -> Vec<[f32; 4]> {
         let n = self.cap as u64 * 16;
         let d = &self.kit.device;
@@ -849,7 +865,8 @@ impl World {
         let c = self.size.cell;
         bytemuck::cast_slice::<u8, [f32; 4]>(&data).iter().filter(|p| !(p[0] < -900.0)).map(|p| p.map(|x| x * c)).collect()
     }
-    /// Wzgledna reszta cisnienia po ostatnim kroku, do strojenia.
+    /// Surowy bufor siatki po nazwie ("alpha", "q"), do testow i strojenia.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read(&self, name: &str) -> Vec<f32> {
         let src = self.kit.buf(name);
         let d = &self.kit.device;

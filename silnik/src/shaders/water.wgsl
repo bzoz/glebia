@@ -78,7 +78,7 @@ fn settle(@builtin(global_invocation_id) id: vec3u) {
     if (p.x < 0.0 || p.x >= f32(env.w) || p.y >= f32(env.h) || (p.y < 0.0 && env.level < 0.0) || p.y < -4000.0) {
         if (any(env.scroll != vec2f(0.0)) || p.y < 0.0) {
             parts[id.x] = vec4f(-1000.0, 0.0, 0.0, 0.0);
-            spare[1 + atomicAdd(&spare[0], 1)] = i32(id.x);
+            atomicStore(&spare[1 + atomicAdd(&spare[0], 1)], i32(id.x));
             atomicAdd(&tally[64], 1);
             return;
         }
@@ -100,7 +100,7 @@ fn settle(@builtin(global_invocation_id) id: vec3u) {
         if (s.kind == 0.0 && s.rate < 0.0 && all(abs(p.xy - s.at) <= s.half)) {
             if (atomicSub(&tally[k], 1) > 0) {
                 p = vec4f(-1000.0, 0.0, 0.0, 0.0);
-                spare[1 + atomicAdd(&spare[0], 1)] = i32(id.x);
+                atomicStore(&spare[1 + atomicAdd(&spare[0], 1)], i32(id.x));
                 atomicAdd(&tally[64], 1);
                 break;
             }
@@ -219,10 +219,11 @@ fn travel(@builtin(global_invocation_id) id: vec3u) {
     let mid = pick(clamp(p.xy + a.v * env.dt * 0.5, vec2f(0.5), vec2f(f32(env.w), f32(env.h)) - 0.5));
     var v = a.v;
     let s = length(v);
-    if (s > FAST) { v *= FAST / s; }
+    let fast = FAST / env.unit;
+    if (s > fast) { v *= fast / s; }
     var step_ = mid.v;
     let ms = length(step_);
-    if (ms > FAST) { step_ *= FAST / ms; }
+    if (ms > fast) { step_ *= fast / ms; }
     // Liczymy w ukladzie pobliskiego ciala: maska przesunie sie dopiero w nastepnej klatce.
     let vs = escort(p.xy);
     let lift = vs * env.ride_dt;
@@ -248,10 +249,11 @@ fn expose(@builtin(global_invocation_id) id: vec3u) {
     if (!inside(c) || textureLoad(solid_tex, c, 0).z != 0) { return; }
     let o = c + vec2i(env.scroll);
     let fresh = !inside(o);
+    let full = i32(env.per);
     var need = 0;
-    if (fresh) { need = 4; }
+    if (fresh) { need = full; }
     else if (env.level < 0.0 && c.y < 2) {
-        need = 4;
+        need = full;
         for (var k = 0; k < 4; k++) {
             let d = vec2u(o * 2 + vec2i(k & 1, k >> 1));
             need -= i32(atomicLoad(&dots[d.y * u32(env.w) * 2u + d.x]));

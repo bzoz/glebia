@@ -5,8 +5,6 @@ use crate::kit::{Kit, Module, Pass, Res};
 use crate::world::{begin, Clock, HDR};
 use bytemuck::{Pod, Zeroable};
 
-const MOTES: u32 = 65_536;
-const HALF: u32 = MOTES / 2;
 const FLOORS: u32 = 5;
 const BLOOM: usize = 6;
 
@@ -28,7 +26,7 @@ struct Look {
     nlight: u32,
     nburst: u32,
     head: u32,
-    pad: u32,
+    half: u32,
 }
 
 #[repr(C)]
@@ -68,6 +66,8 @@ pub(crate) struct Sight {
     art_new: Option<Art>,
     nlight: u32,
     head: u32,
+    /// Polowa miejsc na ozdoby; na mniejszej siatce jest ich mniej.
+    half: u32,
     pan: [f32; 2],
     seen: f32,
     flash: ([f32; 2], f32, f32),
@@ -81,9 +81,10 @@ const GASES: [(&str, &str); 2] = [("gas_a", "foam_a"), ("gas_b", "foam_b")];
 impl Sight {
     pub(crate) fn new(kit: &mut Kit, queue: &wgpu::Queue, size: Size) -> Sight {
         let (w, h) = (size.w, size.h);
+        let half = (w * h / 16).next_power_of_two().clamp(4096, 32_768);
         let uniform = wgpu::BufferUsages::UNIFORM;
         kit.buffer("look", std::mem::size_of::<Look>() as u64, uniform);
-        kit.storage("motes_buf", MOTES as u64 * 32);
+        kit.storage("motes_buf", half as u64 * 64);
         kit.storage("bursts", 64 * std::mem::size_of::<Spray>() as u64);
         kit.storage("head", 16);
         kit.storage("lamps", 64 * 32);
@@ -169,7 +170,7 @@ impl Sight {
         let mut s = Sight {
             birth: kit.pass(&dust, "birth", [1, 1, 1], &[("motes", "motes_buf")]),
             emit,
-            live: kit.pass(&dust, "live", [MOTES / 64, 1, 1], &[("motes", "motes_buf"), ("flow_tex", "flow")]),
+            live: kit.pass(&dust, "live", [half / 32, 1, 1], &[("motes", "motes_buf"), ("flow_tex", "flow")]),
             dust: Film { pipe, bind: vec![bind] },
             fog,
             mips,
@@ -185,6 +186,7 @@ impl Sight {
             art_new: None,
             nlight: 0,
             head: 0,
+            half,
             pan: [0.0; 2],
             seen: 0.0,
             flash: ([0.0; 2], 0.0, -1.0),
@@ -279,7 +281,7 @@ impl Sight {
                 Mote::Drop => 4.0,
                 Mote::Ember => 5.0,
             };
-            let n = b.count.min(HALF - count);
+            let n = b.count.min(self.half - count);
             let c = |v: [f32; 2]| v.map(|x| x / size.cell);
             sprays.push(Spray { at: c(b.at), half: c(b.half), v: c(b.v), spread: b.spread / size.cell, kind, first: count, count: n, pad: [0; 2] });
             count += n;
@@ -303,9 +305,9 @@ impl Sight {
             nlight: self.nlight,
             nburst: sprays.len() as u32,
             head: self.head,
-            pad: 0,
+            half: self.half,
         };
-        self.head = (self.head + count) % HALF;
+        self.head = (self.head + count) % self.half;
         queue.write_buffer(kit.buf("look"), 0, bytemuck::bytes_of(&look));
 
         if dt > 0.0 {
@@ -316,7 +318,7 @@ impl Sight {
             self.emit[turn].run(&mut p);
             self.live.run(&mut p);
         }
-        paint(e, clock, "ozdoby", kit.view("motes"), Some(wgpu::Color::TRANSPARENT), &self.dust, 0, MOTES * 6);
+        paint(e, clock, "ozdoby", kit.view("motes"), Some(wgpu::Color::TRANSPARENT), &self.dust, 0, self.half * 12);
         {
             let mut p = begin(e, clock, "swiatlo");
             self.fog[turn].run(&mut p);
@@ -335,9 +337,9 @@ impl Sight {
         paint(e, clock, "obraz", target, None, &self.last.as_ref().unwrap().1, 0, 3);
     }
 
-    pub(crate) fn slid(&mut self, cells: [i32; 2]) {
-        self.pan[0] += cells[0] as f32 * 2.0;
-        self.pan[1] += cells[1] as f32 * 2.0;
+    pub(crate) fn slid(&mut self, by: [f32; 2]) {
+        self.pan[0] += by[0];
+        self.pan[1] += by[1];
     }
 }
 

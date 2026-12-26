@@ -10,8 +10,11 @@ fn small() -> Size {
 }
 
 fn make(size: Size, level: f32, waves: f32) -> World {
+    make_with(Setup { size, ..Setup::HIGH }, level, waves)
+}
+fn make_with(setup: Setup, level: f32, waves: f32) -> World {
     let (d, q) = gpu();
-    let mut w = World::new(&d, &q, size);
+    let mut w = World::with(&d, &q, setup);
     w.set_sea(Sea { level, waves, wind: 4.0, night: 1.0 });
     w
 }
@@ -33,13 +36,12 @@ fn sane(parts: &[[f32; 4]]) {
     assert!(parts.iter().flatten().all(|x| x.is_finite()), "NaN w czastkach");
 }
 
-#[test]
-fn spokojne_morze_zostaje_spokojne() {
-    let s = small();
-    let mut w = make(s, 30.0, 0.0);
+fn calm(setup: Setup, seconds: u32) {
+    let s = setup.size;
+    let mut w = make_with(setup, 30.0, 0.0);
     w.reset(None);
     let start = w.dump();
-    for i in 0..60 * 30 {
+    for i in 0..60 * seconds {
         w.step(DT);
         if i % 120 == 0 {
             w.sync();
@@ -48,19 +50,71 @@ fn spokojne_morze_zostaje_spokojne() {
     let end = w.dump();
     sane(&end);
     assert_eq!(start.len(), end.len(), "ubylo albo przybylo wody");
-    let deep = surface(&w);
-    let mean = deep.iter().sum::<f32>() / deep.len() as f32;
-    let worst = deep.iter().map(|d| (d - mean).abs()).fold(0.0, f32::max);
-    let fast = end.iter().map(|p| p[2].hypot(p[3])).fold(0.0, f32::max);
+    let top = surface(&w);
+    let mean = top.iter().sum::<f32>() / top.len() as f32;
+    let worst = top.iter().map(|d| (d - mean).abs()).fold(0.0, f32::max);
     let rms = (end.iter().map(|p| p[2] * p[2] + p[3] * p[3]).sum::<f32>() / end.len() as f32).sqrt();
     let alpha = w.read("alpha");
-    let inner: Vec<f32> = (0..s.h as usize).filter(|y| *y > 160 && *y < 340).flat_map(|y| alpha[y * 640 + 20..y * 640 + 620].to_vec()).collect();
+    let (wide, high) = (s.w as usize, s.h as usize);
+    let inner: Vec<f32> = (high / 2..high - 10).flat_map(|y| alpha[y * wide + 10..(y + 1) * wide - 10].to_vec()).collect();
     let full = inner.iter().sum::<f32>() / inner.len() as f32;
     let noise = (inner.iter().map(|a| (a - full).powi(2)).sum::<f32>() / inner.len() as f32).sqrt();
-    println!("lustro +-{worst:.3} m, predkosc rms {rms:.4} najwieksza {fast:.2} m/s, gestosc {full:.3} +-{noise:.3}");
-    println!("kolumny: {:?}", deep.iter().step_by(40).map(|d| (d * 100.0).round() / 100.0).collect::<Vec<_>>());
-    assert!(worst < 0.35, "lustro sie wykrzywilo o {worst} m");
+    println!("{} x {}, {} na oczko, {seconds} s: lustro {mean:.2} +-{worst:.3} m, predkosc rms {rms:.4} m/s, gestosc {full:.3} +-{noise:.3}", s.w, s.h, setup.per_cell);
+    assert!((mean - 30.0).abs() < 0.3, "poziom uciekl na {mean} m");
+    assert!(worst < 0.35 + 0.5 * (s.cell - 0.25), "lustro sie wykrzywilo o {worst} m");
     assert!(rms < 0.08, "woda sama sie rozbujala: {rms} m/s");
+}
+#[test]
+fn spokojne_morze_zostaje_spokojne() {
+    calm(Setup { size: small(), per_cell: 4 }, 30);
+}
+#[test]
+fn spokojne_morze_na_malej_siatce() {
+    calm(Setup::LOW, 30);
+    calm(Setup { per_cell: 2, ..Setup::LOW }, 30);
+}
+
+/// Dokladnie to, co daje kazda przegladarka z WebGPU: podstawowe limity, zadnych cech, zadnego czekania.
+#[test]
+fn dziala_na_podstawowym_webgpu() {
+    for setup in [Setup::HIGH, Setup::LOW] {
+        let (d, q) = gpu_with(wgpu::Features::empty());
+        assert_eq!(d.features(), wgpu::Features::empty());
+        assert_eq!(d.limits(), wgpu::Limits::default());
+        d.push_error_scope(wgpu::ErrorFilter::Validation);
+        d.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let mut w = World::with(&d, &q, setup);
+        w.set_probes(&[[0.0, 0.0, 240.0, 135.0]]);
+        let boat = Boat::new([120.0, 80.0]);
+        let shot = Shot::new(&d, 640, 360);
+        for i in 0..6 {
+            w.set_solids(&raster(setup.size, Some(&Boat { v: [2.0, 0.0], ..boat }), None, None));
+            if i == 0 {
+                w.reset(None);
+            }
+            w.shift([1, 0]);
+            w.add(Source { at: [120.0, 60.0], half: [1.0, 1.0], matter: Matter::Air, rate: 10.0, v: [0.0; 2], temp: 15.0 });
+            w.add(Source { at: [20.0, 60.0], half: [1.0, 1.0], matter: Matter::Water, rate: 10.0, v: [0.0; 2], temp: 15.0 });
+            w.blast(Blast { at: [40.0, 60.0], r: 1.0, bar: 10.0, debris: 20, sparks: 20 });
+            w.step(1.0 / 30.0);
+            w.draw(&shot.view(), FORMAT, &View::whole(&w, [0.0, 0.0, 640.0, 360.0]));
+        }
+        // Obraz nie jest pusty.
+        let image = shot.read(&d, &q);
+        assert!(image.chunks(4).filter(|p| p[2] > 30).count() > 50_000);
+        assert!(pollster::block_on(d.pop_error_scope()).is_none());
+        assert_eq!(pollster::block_on(d.pop_error_scope()).map(|e| e.to_string()), None);
+        // Bez sync(): pomiary same dochodza z poprzednich klatek; zajeta karta potrzebuje ich wiecej.
+        for _ in 0..200 {
+            if w.readings()[0].water > 0.0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            w.step(1.0 / 30.0);
+        }
+        assert!(w.readings()[0].water > 10_000.0, "brak pomiarow: {:?}", w.readings()[0]);
+        assert_eq!(w.stats().total_ms, 0.0);
+    }
 }
 
 /// Zamkniete pudlo o scianach na 2 oczka, w srodku powietrze.
@@ -80,18 +134,26 @@ fn crate_at(s: Size, x: f32, y: f32, v: [f32; 2]) -> Vec<Solid> {
     }
     m
 }
-fn inside(parts: &[[f32; 4]], x: f32, y: f32) -> usize {
-    let c = 0.25;
+fn inside(parts: &[[f32; 4]], c: f32, x: f32, y: f32) -> usize {
     let (x, y) = ((x / c).round() * c, (y / c).round() * c);
     parts.iter().filter(|p| p[0] > x + 2.0 * c && p[0] < x + 54.0 * c && p[1] > y + 2.0 * c && p[1] < y + 30.0 * c).count()
 }
 
 #[test]
 fn kadlub_na_dwa_oczka_nie_przecieka() {
-    for speed in [0.0f32, 5.0, 20.0, 60.0] {
+    leaks(Setup { size: small(), per_cell: 4 }, &[0.0, 5.0, 20.0, 60.0]);
+}
+#[test]
+fn kadlub_nie_przecieka_na_malej_siatce() {
+    leaks(Setup::LOW, &[5.0, 30.0, 60.0]);
+    leaks(Setup { per_cell: 2, ..Setup::LOW }, &[60.0]);
+}
+fn leaks(setup: Setup, speeds: &[f32]) {
+    let s = setup.size;
+    let far = [s.w as f32 * s.cell - 60.0 * s.cell, s.h as f32 * s.cell - 40.0 * s.cell];
+    for &speed in speeds {
         for along in [[1.0f32, 0.0], [0.0, 1.0]] {
-            let s = small();
-            let mut w = make(s, 20.0, 0.5);
+            let mut w = make_with(setup, 20.0, 0.5);
             let (mut x, mut y) = (40.0f32, 40.0f32);
             w.set_solids(&crate_at(s, x, y, [0.0; 2]));
             w.reset(None);
@@ -100,8 +162,8 @@ fn kadlub_na_dwa_oczka_nie_przecieka() {
                 // Tam i z powrotem, z przyspieszeniem do pelnej predkosci.
                 let a = (i as f32 * DT * 2.0 * std::f32::consts::PI / (if along[0] > 0.0 { 4.0 } else { 1.6 })).sin();
                 let v = [along[0] * speed * a.max(-1.0), along[1] * speed * a * 0.99];
-                x = (x + v[0] * DT).clamp(4.0, 140.0);
-                y = (y + v[1] * DT).clamp(24.0, 78.0);
+                x = (x + v[0] * DT).clamp(4.0, far[0]);
+                y = (y + v[1] * DT).clamp(24.0, far[1]);
                 if speed > 0.0 {
                     w.set_solids(&crate_at(s, x, y, v));
                 }
@@ -114,8 +176,8 @@ fn kadlub_na_dwa_oczka_nie_przecieka() {
             let end = w.dump();
             sane(&end);
             // Czastki jada z cialem o klatke naprzod: porownujemy z miejscem, w ktorym bedzie maska.
-            let got = inside(&end, x, y);
-            println!("{speed} m/s {along:?}: w srodku {got} czastek, razem {} z {start}", end.len());
+            let got = inside(&end, s.cell, x, y);
+            println!("oczko {} m, {speed} m/s {along:?}: w srodku {got} czastek, razem {} z {start}", s.cell, end.len());
             assert_eq!(end.len(), start, "woda zniknela pod cialem");
             assert!(got <= 2, "przecieklo {got} czastek przy {speed} m/s");
         }

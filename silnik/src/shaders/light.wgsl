@@ -39,7 +39,8 @@ fn fog(@builtin(global_invocation_id) id: vec3u) {
     if (look.flash.w >= 0.0 && look.flash.w < 0.5) {
         e += vec3f(1.0, 0.82, 0.58) * 2.2 * smoothstep(look.flash.z, 0.0, length(p - look.flash.xy)) * exp(-look.flash.w * 11.0);
     }
-    e = max(e, vec3f(0.0, 0.40, 0.11) * e.r);
+    e = max(e, vec3f(0.0, 0.40, 0.11) * e.r) * env.unit;
+    if (!hard) { a *= env.unit; }
     textureStore(out, c, vec4f(e, a));
 }
 @compute @workgroup_size(8, 8)
@@ -57,7 +58,7 @@ fn sky(d: vec2f) -> vec3f {
     let day = mix(vec3f(0.55, 0.60, 0.62), vec3f(0.30, 0.44, 0.58), smoothstep(0.0, 0.7, up)) + vec3f(1.5, 1.35, 1.1) * moon * 3.0;
     var s = mix(day, dark, env.night);
     // Lustro wyzej niz okno: swiatlo juz oslablo.
-    if (env.level < 0.0) { s *= exp(env.level * 0.011) * vec3f(0.35, 0.85, 1.0); }
+    if (env.level < 0.0) { s *= exp(env.level * env.unit * 0.011) * vec3f(0.35, 0.85, 1.0); }
     return s;
 }
 fn size_at(n: u32) -> vec2u { return (floor_.xy + (1u << n) - 1u) >> vec2u(n); }

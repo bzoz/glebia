@@ -70,7 +70,7 @@ fn dense(@builtin(global_invocation_id) id: vec3u) {
         let w = select(0.125, 0.75, x == 0) * select(0.125, 0.75, y == 0);
         if (!hard(c + vec2i(x, y))) { room += w; }
     } }
-    alpha[at(c)] = f32(acc[at(c) * 5u + 4u]) / (4096.0 * 4.0 * max(room, 0.5));
+    alpha[at(c)] = f32(acc[at(c) * 5u + 4u]) / (4096.0 * env.per * max(room, 0.5));
 }
 
 fn al(c: vec2i) -> f32 {
@@ -113,7 +113,7 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
         var v = guv[i][axis];
         if (w > 0.01) {
             let vw = f32(acc[i * 5u + u32(axis) * 2u + 1u]) / 16384.0 / w;
-            let k = clamp(w, 0.0, 1.0);
+            let k = clamp(w * 4.0 / env.per, 0.0, 1.0);
             v = (vw * k + v * (1.0 - k) * env.ratio) / (k + (1.0 - k) * env.ratio);
         }
         let p = vec2f(c) + select(vec2f(0.5, 0.0), vec2f(0.0, 0.5), axis == 0);
@@ -124,28 +124,29 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
         if (fa < 0.5) {
             let gas = textureSampleLevel(gas_tex, samp, p / vec2f(f32(env.w), f32(env.h)), 0.0);
             let share = 1.0 - fa * 2.0;
-            if (axis == 1) { v -= (32.0 * min(gas.w, 2.5) + 5.0 * min(gas.x, 1.5) - 3.0 * min(gas.y, 1.5)) * share * env.dt; }
+            if (axis == 1) { v -= (32.0 * min(gas.w, 2.5) + 5.0 * min(gas.x, 1.5) - 3.0 * min(gas.y, 1.5)) / env.unit * share * env.dt; }
             else if (p.y < env.level && textureLoad(solid_tex, c, 0).z == 0) {
                 // Wiatr niesie tylko dym i pare: puste powietrze jest tu za ciezkie i rozkolysaloby morze.
-                let up = smoothstep(4.0, 60.0, env.level - p.y);
+                let up = smoothstep(4.0, 60.0, (env.level - p.y) * env.unit);
                 v += (env.wind / env.cell * up - v) * 0.5 * min(gas.x + gas.y + gas.z, 1.0) * share * env.dt;
             }
         }
         // Falowanie: przy brzegach okna mocno, w srodku tylko podtrzymuje.
         if (env.level > 0.0 && fa > 0.5 && textureLoad(solid_tex, c, 0).z == 0) {
             let d = p.y - env.level;
-            if (d > -12.0 && d < 160.0) {
-                let edge = min(p.x, f32(env.w) - p.x);
+            let far = d * env.unit;
+            if (far > -12.0 && far < 160.0) {
+                let edge = min(p.x, f32(env.w) - p.x) * env.unit;
                 // Tuz przy brzegu okna woda jest uspokajana, zeby fale nie odbijaly sie od sciany.
                 let rate = 0.30 + 1.2 * smoothstep(60.0, 15.0, edge);
                 let want = wave(p.x, d) * smoothstep(0.0, 50.0, edge);
-                v += (select(want.z, want.y, axis == 0) - v) * (1.0 - exp(-rate * env.dt)) * smoothstep(160.0, 80.0, d);
+                v += (select(want.z, want.y, axis == 0) - v) * (1.0 - exp(-rate * env.dt)) * smoothstep(160.0, 80.0, far);
             }
         }
         for (var k = 0u; k < env.nsrc; k++) {
             let s = env.src[k];
             if (s.kind > 0.5 && all(abs(p - s.at) <= s.half + 0.5) && any(s.v != vec2f(0.0))) {
-                v = mix(v, s.v[axis] * (0.8 + 0.4 * vnoise(p * 0.35 + f32(env.frame) * 0.7)), 0.6);
+                v = mix(v, s.v[axis] * (0.8 + 0.4 * vnoise(p * env.unit * 0.35 + f32(env.frame) * 0.7)), 0.6);
             }
         }
         out_[axis] = v;
@@ -199,17 +200,17 @@ fn balance(@builtin(global_invocation_id) id: vec3u) {
     }
     // Zageszczona woda rozchodzi sie, a pustki po bledach zaokraglen sie zamykaja.
     if (!fed) {
-        if (a > 1.07) {
-            let d = min(a - 1.07, 0.6) * env.pull / env.dt;
+        if (a > 1.08) {
+            let d = min(a - 1.08, 0.6) * env.pull / env.dt;
             rhs += d + d / bar * hydro; chi += d / bar;
-        } else if (a < 0.91) {
+        } else if (a < 0.925) {
             var ring = 1.0;
             for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
                 let n = c + vec2i(x, y);
                 if ((x != 0 || y != 0) && !hard(n)) { ring = min(ring, al(n)); }
             } }
             if (ring > 0.55) {
-                let d = (0.91 - a) * env.pull / env.dt;
+                let d = (0.925 - a) * env.pull / env.dt;
                 rhs += -d + d / bar * hydro; chi += d / bar;
             }
         }
@@ -218,7 +219,7 @@ fn balance(@builtin(global_invocation_id) id: vec3u) {
     if (c.y == 0) {
         if (env.level < 0.0) { chi += 2.0; rhs += 2.0 * (-env.level) * env.g * env.dt; }
         else if (f < 0.5) { chi += 2.0 / env.ratio; }
-    } else if ((c.x == 0 || c.x == env.w - 1) && f < 0.5 && f32(c.y) < env.level + 8.0) { chi += 2.0 / env.ratio; }
+    } else if ((c.x == 0 || c.x == env.w - 1) && f < 0.5 && f32(c.y) < env.level + 8.0 / env.unit) { chi += 2.0 / env.ratio; }
     let diag = own.x + own.y + cr + cb + chi;
     coef[i] = vec4f(own, 1.0 / diag, chi);
     // Zaczynamy od poprzedniego cisnienia; w gazie od przeniesionego.
@@ -290,10 +291,10 @@ fn drift(@builtin(global_invocation_id) id: vec3u) {
         abs(textureSampleLevel(flow_tex, samp, p + vec2f(1.5, 0.0) * h, 0.0).w) - abs(textureSampleLevel(flow_tex, samp, p - vec2f(1.5, 0.0) * h, 0.0).w),
         abs(textureSampleLevel(flow_tex, samp, p + vec2f(0.0, 1.5) * h, 0.0).w) - abs(textureSampleLevel(flow_tex, samp, p - vec2f(0.0, 1.5) * h, 0.0).w));
     let n = g / (length(g) + 1.0);
-    o += clamp(vec2f(n.y, -n.x) * w0 * 7.0, vec2f(-90.0), vec2f(90.0)) * env.dt;
+    o += clamp(vec2f(n.y, -n.x) * w0 * 7.0, vec2f(-90.0), vec2f(90.0)) / env.unit * env.dt;
     o *= exp(-0.25 * env.dt);
     let s = length(o);
-    guv[i] = o * min(1.0, 700.0 / max(s, 1.0));
+    guv[i] = o * min(1.0, 700.0 / env.unit / max(s, 1.0));
     // Cisnienie jedzie razem z gazem.
     let v = 0.5 * vec2f(uv[i].x + face(c + vec2i(1, 0)).x, uv[i].y + face(c + vec2i(0, 1)).y);
     let b = clamp(vec2f(c) - v * env.dt, vec2f(0.0), size - 1.001);

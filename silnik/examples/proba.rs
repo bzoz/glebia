@@ -1,5 +1,6 @@
 //! Nagrywa sceny probne bez okna: `cargo run --release --example proba -- 3 --sekundy 8 --klatki 1,2,4`.
 //! Sceny: 0 morze, 1 dziura, 2 szasowanie, 3 wyrzut, 4 silnik nad woda, 5 zgniecenie i wybuch, 6 marsz (okno jedzie z okretem).
+//! Mniejszy swiat: `--siatka 480x270 --na-oczko 2`.
 
 #[path = "../tests/wspolne/mod.rs"]
 mod wspolne;
@@ -33,7 +34,8 @@ fn main() {
 
     let (d, q) = gpu();
     let started = std::time::Instant::now();
-    let mut world = World::new(&d, &q, size);
+    let per_cell = opt("--na-oczko").and_then(|s| s.parse().ok()).unwrap_or(4);
+    let mut world = World::with(&d, &q, Setup { size, per_cell });
     println!("budowa swiata: {:.1} s", started.elapsed().as_secs_f32());
 
     let mut s = Scene { boat: None, rocket: None, rock: None, level: 45.0, lit: 0.0 };

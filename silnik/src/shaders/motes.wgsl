@@ -12,7 +12,7 @@ struct Burst { at: vec2f, half: vec2f, v: vec2f, spread: f32, kind: f32, first: 
 @group(0) @binding(9) var samp: sampler;
 @group(0) @binding(10) var<storage, read> motes_in: array<Mote>;
 
-const HALF = 32768u;   // pierwsza polowa dla gry, druga dla zjawisk z siatki
+// Pierwsza polowa czastek (look.half) jest dla gry, druga dla zjawisk z siatki.
 fn world() -> vec2f { return vec2f(f32(env.w), f32(env.h)); }
 fn hard(p: vec2f) -> bool {
     let c = vec2i(floor(p));
@@ -45,7 +45,7 @@ fn birth(@builtin(global_invocation_id) id: vec3u) {
     m.seed = roll(&s);
     m.life = life_of(b.kind, roll(&s));
     m.full = m.life;
-    motes[(look.head + id.x) % HALF] = m;
+    motes[(look.head + id.x) % look.half] = m;
 }
 
 @compute @workgroup_size(8, 8)
@@ -60,33 +60,35 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
     let foam = textureSampleLevel(foam_tex, samp, uv, 0.0).x;
     let gas = textureSampleLevel(gas_tex, samp, uv, 0.0);
     let v = textureSampleLevel(flow_tex, samp, uv, 0.0).xy / env.cell;
-    let dt = look.dt;
+    // Wieksze oczko zastepuje kilka mniejszych, wiec rodzi czesciej.
+    let dt = look.dt * env.unit * env.unit;
+    let slow = 1.0 / env.unit;
     var kind = 0.0;
     var vel = v;
     let r = roll(&s);
     if (m.x > 0.6) {
         if (r < smoothstep(0.12, 0.9, foam) * 2.2 * dt) { kind = 3.0; }
     } else if (gas.w > 1.3) {
-        if (r < 0.7 * dt) { kind = 1.0; vel = v * (0.6 + 0.8 * roll(&s)) + (vec2f(roll(&s), roll(&s)) - 0.5) * 60.0; }
-    } else if (m.x > 0.04 && length(v) > 22.0) {
-        if (r < 5.0 * dt) { kind = 4.0; vel = v * (0.8 + 0.6 * roll(&s)) + (vec2f(roll(&s), roll(&s)) - 0.5) * 16.0; }
+        if (r < 0.7 * dt) { kind = 1.0; vel = v * (0.6 + 0.8 * roll(&s)) + (vec2f(roll(&s), roll(&s)) - 0.5) * 60.0 * slow; }
+    } else if (m.x > 0.04 && length(v) > 22.0 * slow) {
+        if (r < 5.0 * dt) { kind = 4.0; vel = v * (0.8 + 0.6 * roll(&s)) + (vec2f(roll(&s), roll(&s)) - 0.5) * 16.0 * slow; }
     }
     if (kind == 0.0) { return; }
     var q: Mote;
     q.p = p; q.v = vel; q.kind = kind; q.seed = roll(&s);
     q.life = life_of(kind, roll(&s)); q.full = q.life;
-    motes[HALF + atomicAdd(&head[0], 1u) % HALF] = q;
+    motes[look.half + atomicAdd(&head[0], 1u) % look.half] = q;
 }
 
 @compute @workgroup_size(64)
 fn live(@builtin(global_invocation_id) id: vec3u) {
-    if (id.x >= HALF * 2u) { return; }
+    if (id.x >= look.half * 2u) { return; }
     var m = motes[id.x];
     if (m.kind == 0.0) { return; }
     let dt = look.dt;
     m.p -= env.scroll;
     m.life -= dt;
-    if (m.life <= 0.0 || m.p.x < 0.0 || m.p.x >= world().x || m.p.y >= world().y || m.p.y < -400.0) { m.kind = 0.0; motes[id.x] = m; return; }
+    if (m.life <= 0.0 || m.p.x < 0.0 || m.p.x >= world().x || m.p.y >= world().y || m.p.y * env.unit < -400.0) { m.kind = 0.0; motes[id.x] = m; return; }
     let uv = clamp(m.p, vec2f(0.5), world() - 0.5) / world();
     let wet = m.p.y > 0.0 && textureSampleLevel(matter_tex, samp, uv, 0.0).x > 0.5;
     let v = textureSampleLevel(flow_tex, samp, uv, 0.0).xy / env.cell;
@@ -95,10 +97,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
         if (wet) { m.life -= dt * 6.0; m.v = mix(m.v, v, 1.0 - exp(-14.0 * dt)); }
         else { m.v.y += g * 0.7 * dt; m.v = mix(m.v, v, 1.0 - exp(-1.6 * dt)); }
     } else if (m.kind == 2.0 || m.kind == 5.0) {
-        if (wet) { m.v = mix(m.v, v + vec2f(0.0, 5.0 + 9.0 * m.seed), 1.0 - exp(-3.5 * dt)); } else { m.v.y += g * dt; m.v *= exp(-0.12 * dt); }
+        if (wet) { m.v = mix(m.v, v + vec2f(0.0, 5.0 + 9.0 * m.seed) / env.unit, 1.0 - exp(-3.5 * dt)); } else { m.v.y += g * dt; m.v *= exp(-0.12 * dt); }
     } else if (m.kind == 3.0) {
         let wob = sin(env.time * (5.0 + 4.0 * m.seed) + m.seed * 90.0) * 2.4;
-        m.v = mix(m.v, v + vec2f(wob, -(2.0 + 6.0 * m.seed)), 1.0 - exp(-9.0 * dt));
+        m.v = mix(m.v, v + vec2f(wob, -(2.0 + 6.0 * m.seed)) / env.unit, 1.0 - exp(-9.0 * dt));
         if (!wet) { m.life = min(m.life, 0.12); m.v = v; }
     } else {
         m.v.y += g * dt;

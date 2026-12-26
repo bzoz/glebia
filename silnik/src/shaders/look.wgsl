@@ -8,7 +8,7 @@ struct Look {
     pan: vec2f,        // przebyta droga okna w pikselach sceny
     back: f32, glow: f32,
     flash: vec4f,      // miejsce [oczka], promien, sekundy temu
-    nlight: u32, nburst: u32, head: u32, pad: u32,
+    nlight: u32, nburst: u32, head: u32, half: u32,
 };
 @group(0) @binding(20) var<uniform> look: Look;
 

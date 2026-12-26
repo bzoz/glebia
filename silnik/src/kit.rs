@@ -39,25 +39,7 @@ impl Pass {
 impl Kit {
     pub fn module(&self, label: &str, parts: &[&str]) -> Module {
         let text = parts.concat();
-        let tree = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{label}: {}", e.emit_to_string(&text)));
-        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-            .validate(&tree)
-            .unwrap_or_else(|e| panic!("{label}: {}", e.emit_to_string(&text)));
-        let uses = tree
-            .entry_points
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                let f = info.get_entry_point(i);
-                let list = tree
-                    .global_variables
-                    .iter()
-                    .filter(|(h, g)| g.binding.is_some() && !f[*h].is_empty())
-                    .map(|(_, g)| (g.binding.as_ref().unwrap().binding, g.name.clone().unwrap()))
-                    .collect();
-                (e.name.clone(), list)
-            })
-            .collect();
+        let uses = scan(&text);
         let source = wgpu::ShaderSource::Wgsl(text.into());
         Module { shader: self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source }), uses }
     }
@@ -157,6 +139,175 @@ impl Kit {
         match &self.names[name] {
             Res::Buf(b) => b,
             _ => panic!("{name} to nie bufor"),
+        }
+    }
+}
+
+/// Ktorych zasobow uzywa kazda funkcja, takze przez funkcje, ktore wola. Czyta sam tekst WGSL, wiec w przegladarce
+/// nie trzeba wozic kompilatora. Warunek: funkcja nie uzywa zasobu i zmiennej lokalnej o tej samej nazwie (pilnuje test).
+pub fn scan(text: &str) -> HashMap<String, Vec<(u32, String)>> {
+    let clean: String = text.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let mut words: Vec<&str> = vec![];
+    let mut rest = clean.as_str();
+    while let Some(c) = rest.chars().next() {
+        let n = if c.is_ascii_alphanumeric() || c == '_' {
+            rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        if !c.is_whitespace() {
+            words.push(&rest[..n]);
+        }
+        rest = &rest[n..];
+    }
+    let mut vars: Vec<(u32, &str)> = vec![];
+    let mut funs: Vec<(&str, Vec<&str>)> = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        if words[i] == "@" && words.get(i + 1) == Some(&"binding") {
+            let number = words[i + 3].parse().expect("numer wiazania");
+            let colon = i + words[i..].iter().position(|w| *w == ":").expect("typ zasobu");
+            vars.push((number, words[colon - 1]));
+            i = colon;
+        } else if words[i] == "fn" {
+            let name = words[i + 1];
+            let open = i + words[i..].iter().position(|w| *w == "{").expect("tresc funkcji");
+            let mut deep = 0;
+            let mut end = open;
+            loop {
+                deep += (words[end] == "{") as i32 - (words[end] == "}") as i32;
+                if deep == 0 {
+                    break;
+                }
+                end += 1;
+            }
+            // Nazwy lokalne przeslaniaja zasoby: parametry i wszystko po let, var, const.
+            let own: Vec<&str> = (i..end)
+                .filter(|&k| if k < open { words[k + 1] == ":" } else { ["let", "var", "const"].contains(&words[k - 1]) })
+                .map(|k| words[k])
+                .collect();
+            let body = (open..end).filter(|&k| words[k - 1] != "." && !own.contains(&words[k])).map(|k| words[k]).collect();
+            funs.push((name, body));
+            i = end;
+        }
+        i += 1;
+    }
+    let find = |name: &str| funs.iter().position(|f| f.0 == name);
+    let all = funs.iter().enumerate().map(|(k, f)| {
+        let mut seen = vec![k];
+        let mut at = 0;
+        while at < seen.len() {
+            for w in &funs[seen[at]].1 {
+                if let Some(n) = find(w) {
+                    if !seen.contains(&n) {
+                        seen.push(n);
+                    }
+                }
+            }
+            at += 1;
+        }
+        let used = vars.iter().filter(|v| seen.iter().any(|&n| funs[n].1.contains(&v.1))).map(|v| (v.0, v.1.to_string())).collect();
+        (f.0.to_string(), used)
+    });
+    all.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use naga::proc::Layouter;
+
+    const COMMON: &str = include_str!("shaders/common.wgsl");
+    const LOOK: &str = include_str!("shaders/look.wgsl");
+
+    fn all() -> Vec<(&'static str, String)> {
+        vec![
+            ("water", [COMMON, include_str!("shaders/water.wgsl")].concat()),
+            ("grid", [COMMON, include_str!("shaders/grid.wgsl")].concat()),
+            ("press", include_str!("shaders/press.wgsl").into()),
+            ("gas", [COMMON, include_str!("shaders/gas.wgsl")].concat()),
+            ("probe", [COMMON, include_str!("shaders/probe.wgsl")].concat()),
+            ("motes", [COMMON, LOOK, include_str!("shaders/motes.wgsl")].concat()),
+            ("light", [COMMON, LOOK, include_str!("shaders/light.wgsl")].concat()),
+            ("view", [COMMON, LOOK, include_str!("shaders/view.wgsl")].concat()),
+        ]
+    }
+
+    /// Skaner widzi to samo co prawdziwy kompilator, a kazdy etap miesci sie w podstawowych limitach WebGPU.
+    #[test]
+    fn wiazania_i_limity_webgpu() {
+        for (label, text) in all() {
+            let tree = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{label}: {}", e.emit_to_string(&text)));
+            // Puste mozliwosci: zadnych rozszerzen ponad zwykly WGSL.
+            let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                .validate(&tree)
+                .unwrap_or_else(|e| panic!("{label}: {}", e.emit_to_string(&text)));
+            let mine = super::scan(&text);
+            // Naga przepuszcza zwykle przypisanie do zmiennej atomowej, przegladarki nie.
+            for (_, g) in tree.global_variables.iter() {
+                let naga::TypeInner::Array { base, .. } = tree.types[g.ty].inner else { continue };
+                if matches!(tree.types[base].inner, naga::TypeInner::Atomic(_)) {
+                    let start = format!("{}[", g.name.as_ref().unwrap());
+                    assert!(!text.lines().any(|l| l.trim_start().starts_with(&start) && l.contains("] =")), "{label}: {start} bez atomicStore");
+                }
+            }
+            let mut sizes = Layouter::default();
+            sizes.update(tree.to_ctx()).unwrap();
+            for (i, e) in tree.entry_points.iter().enumerate() {
+                let f = info.get_entry_point(i);
+                let (mut buffers, mut stores, mut samples, mut uniforms) = (0, 0, 0, 0);
+                let mut want = vec![];
+                for (h, g) in tree.global_variables.iter().filter(|(h, g)| g.binding.is_some() && !f[*h].is_empty()) {
+                    let name = g.name.clone().unwrap();
+                    want.push((g.binding.as_ref().unwrap().binding, name.clone()));
+                    let _ = h;
+                    match (&g.space, &tree.types[g.ty].inner) {
+                        (naga::AddressSpace::Storage { .. }, _) => buffers += 1,
+                        (naga::AddressSpace::Uniform, _) => {
+                            uniforms += 1;
+                            assert!(sizes[g.ty].size <= 65536, "{label}/{name}: za duzy uniform");
+                        }
+                        (_, naga::TypeInner::Image { class: naga::ImageClass::Storage { format, access }, .. }) => {
+                            stores += 1;
+                            assert_eq!(*format, naga::StorageFormat::Rgba16Float, "{label}/{name}");
+                            assert_eq!(*access, naga::StorageAccess::STORE, "{label}/{name}");
+                        }
+                        (_, naga::TypeInner::Image { .. }) => samples += 1,
+                        _ => {}
+                    }
+                }
+                let mut got = mine[&e.name].clone();
+                (want.sort(), got.sort());
+                assert_eq!(want, got, "{label}/{}: skaner widzi inne zasoby", e.name);
+                assert!(buffers <= 8 && stores <= 4 && samples <= 16 && uniforms <= 12, "{label}/{}: {buffers} buforow, {stores} do zapisu, {samples} tekstur", e.name);
+                assert!(e.workgroup_size.iter().product::<u32>() <= 256, "{label}/{}: za duza grupa", e.name);
+            }
+        }
+    }
+
+    /// Tint (Chrome) odrzuca funkcje z wynikiem, ktorej ostatnia instrukcja nie jest `return`; naga to przepuszcza.
+    #[test]
+    fn funkcje_koncza_sie_na_return() {
+        for (label, text) in all() {
+            let clean: String = text.lines().map(|l| l.split("//").next().unwrap_or("").to_string() + "\n").collect();
+            for part in clean.split("\nfn ").skip(1).chain(clean.split(") fn ").skip(1)) {
+                let open = part.find('{').unwrap();
+                if !part[..open].contains("->") {
+                    continue;
+                }
+                // Ostatnia instrukcja na najwyzszym poziomie ciala.
+                let (mut depth, mut from, mut last) = (0, open + 1, "");
+                for (i, c) in part.char_indices().skip_while(|x| x.0 < open) {
+                    depth += (c == '{') as i32 - (c == '}') as i32;
+                    if depth == 0 {
+                        break;
+                    }
+                    if depth == 1 && (c == ';' || c == '}') {
+                        last = part[from..=i].trim();
+                        from = i + 1;
+                    }
+                }
+                assert!(last.starts_with("return"), "{label}: fn {} konczy sie na: {last}", &part[..open]);
+            }
         }
     }
 }
