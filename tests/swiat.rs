@@ -4,7 +4,7 @@ use std::time::Instant;
 
 #[test]
 fn klatka_swiata_jest_szybka() {
-    let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY, ..Default::default() });
+    let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: glebia::paint::backends(), ..Default::default() });
     let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).expect("karta");
     println!("{:?}", ad.get_info());
     let (d, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_limits: wgpu::Limits::default(), ..Default::default() }, None)).expect("urzadzenie");
@@ -23,7 +23,7 @@ fn klatka_swiata_jest_szybka() {
         for _ in 0..90 {
             let s = Instant::now();
             t.step(1.0 / 60.0);
-            scene.step(&t, &shape, 1.0 / 60.0, 1.0 / 60.0);
+            scene.step(&t, &shape, None, 1.0 / 60.0, 1.0 / 60.0);
             scene.draw(&t, &view, tex.format(), [200.0, 50.0, 1200.0, 850.0], 800.0, (14.0, 90.0));
             cpu.push(s.elapsed().as_secs_f32() * 1e3);
             d.poll(wgpu::Maintain::Wait);

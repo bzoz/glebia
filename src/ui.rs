@@ -112,10 +112,12 @@ pub struct Ui<'a> {
     /// Czesc ekranu, w ktorej teraz dzialaja przyciski.
     pub room: Option<R>,
     pub small: bool,
+    /// Nad ekranem lezy karta, wiec to, co pod nia, nie reaguje.
+    pub mute: bool,
 }
 
 impl Ui<'_> {
-    pub fn over(&self, r: R) -> bool { inside(r, self.i.mouse) && self.held.is_none() && self.room.is_none_or(|q| inside(q, self.i.mouse)) }
+    pub fn over(&self, r: R) -> bool { !self.mute && inside(r, self.i.mouse) && self.held.is_none() && self.room.is_none_or(|q| inside(q, self.i.mouse)) }
     pub fn hit(&mut self, r: R, name: &str) -> bool {
         self.marks.push((r, name.to_string()));
         let o = self.over(r);
@@ -231,7 +233,7 @@ impl Ui<'_> {
             if tap { return Some(((self.i.mouse[0] - x) / w).clamp(0.0, 1.0)) }
             let (f, m) = (self.i.from, self.i.mouse);
             let wide = [grip[0], grip[1] - 12.0 * s, grip[2], grip[3] + 20.0 * s];
-            if self.i.left && self.held.is_none() && self.scroll.grab.is_none() && inside(wide, f) && self.room.is_none_or(|q| inside(q, f)) && (m[0] - f[0]).abs() > 6.0 * s && (m[0] - f[0]).abs() > (m[1] - f[1]).abs() { *self.held = Some(id) }
+            if !self.mute && self.i.left && self.held.is_none() && self.scroll.grab.is_none() && inside(wide, f) && self.room.is_none_or(|q| inside(q, f)) && (m[0] - f[0]).abs() > 6.0 * s && (m[0] - f[0]).abs() > (m[1] - f[1]).abs() { *self.held = Some(id) }
         } else if tap { *self.held = Some(id) }
         let held = *self.held == Some(id);
         self.p.disc(x + w * k, ly, if held { 8.5 } else { 7.0 } * s, ACCENT);

@@ -179,3 +179,15 @@ fn za_glebokie_zanurzenie_zgniata() {
     println!("{:?} {}", t.events, t.sheet.crush);
     assert!(t.crushed.is_some() && t.seen(Event::Creak));
 }
+
+/// Rozkaz wynurzenia dziala takze bez predkosci i bez szasowania.
+#[test]
+fn wynurza_sie_z_miejsca() {
+    for p in [Project::first(), Project::under(), Project::sixteen()] {
+        let mut t = Trial::new(&p, Sea::default());
+        t.submerge(60.0);
+        t.orders.depth = 0.0;
+        for _ in 0..300 { t.step(1.0) }
+        assert!(t.surfaced() && t.flooded() < 0.02, "{}: {:.0} m", p.name, t.depth);
+    }
+}

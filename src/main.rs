@@ -27,11 +27,12 @@ mod page {
         #[wasm_bindgen(js_namespace = window)]
         pub fn blad(t: &str);
     }
-    const NAME: &str = "glebia-projekt";
+    pub const NAME: &str = "glebia-projekt";
+    pub const MEDALS: &str = "glebia-postep";
     // Pamiec bywa wylaczona, na przyklad w trybie prywatnym; gra dziala wtedy bez zapisu.
     fn memory() -> Option<web_sys::Storage> { web_sys::window()?.local_storage().ok()? }
-    pub fn load() -> Option<String> { memory()?.get_item(NAME).ok()? }
-    pub fn save(t: &str) { if let Some(m) = memory() { let _ = m.set_item(NAME, t); } }
+    pub fn load(name: &str) -> Option<String> { memory()?.get_item(name).ok()? }
+    pub fn save(name: &str, t: &str) { if let Some(m) = memory() { let _ = m.set_item(name, t); } }
 }
 
 struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, press: Press, view: wgpu::TextureFormat }
@@ -53,7 +54,7 @@ impl Screen {
         #[cfg(target_arch = "wasm32")]
         let backends = if web_sys::window().and_then(|w| w.location().search().ok()).is_some_and(|q| q.contains("gl")) { wgpu::Backends::GL } else { wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL };
         #[cfg(not(target_arch = "wasm32"))]
-        let backends = wgpu::Backends::PRIMARY;
+        let backends = glebia::paint::backends();
         let inst = wgpu::util::new_instance_with_webgpu_detection(&wgpu::InstanceDescriptor { backends, ..Default::default() }).await;
         let surface = inst.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let ad = inst.request_adapter(&wgpu::RequestAdapterOptions {
@@ -138,7 +139,10 @@ impl Shell {
             Err(_) => s.surface.configure(&s.press.device, &s.config),
         }
         #[cfg(target_arch = "wasm32")]
-        if let Some(t) = self.app.store() { page::save(&t) }
+        {
+            if let Some(t) = self.app.store() { page::save(page::NAME, &t) }
+            if let Some(t) = self.app.store_progress() { page::save(page::MEDALS, &t) }
+        }
         s.window.request_redraw();
     }
 }
@@ -223,7 +227,8 @@ fn main() {
     #[cfg(target_arch = "wasm32")]
     {
         use winit::platform::web::EventLoopExtWebSys;
-        if let Some(t) = page::load() { shell.app.restore(&t) }
+        if let Some(t) = page::load(page::NAME) { shell.app.restore(&t) }
+        if let Some(t) = page::load(page::MEDALS) { shell.app.progress = glebia::model::order::Progress::read(&t) }
         el.spawn_app(shell);
     }
     #[cfg(not(target_arch = "wasm32"))]

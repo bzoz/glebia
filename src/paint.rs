@@ -206,6 +206,13 @@ impl Paint {
         let mut n = 0;
         self.shapes.retain(|q| { n += 1; n <= from || q.geo[0] != 2.0 || q.ab[3] > q.ab[1] && q.ab[2] > q.ab[0] });
     }
+    /// Ile wierszy zajmie tekst lamany do tej szerokosci.
+    pub fn lines(&mut self, s: &str, px: f32, wide: f32) -> usize {
+        let from = self.shapes.len();
+        let y = self.wrap(0.0, 0.0, wide, s, px, [0.0; 4]);
+        self.shapes.truncate(from);
+        (y / (px * 1.4).round()).round() as usize
+    }
     /// Tekst lamany do szerokosci; zwraca y pod ostatnim wierszem.
     pub fn wrap(&mut self, x: f32, y: f32, wide: f32, s: &str, px: f32, col: Col) -> f32 {
         let (mut line, mut y) = (String::new(), y);
@@ -230,6 +237,14 @@ pub const LAYOUT: wgpu::VertexBufferLayout = wgpu::VertexBufferLayout {
     step_mode: wgpu::VertexStepMode::Instance,
     attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4],
 };
+
+/// Na Windows Vulkan, o ile jest: DX12 daje ten sam obraz, ale shadery wody buduje kilkadziesiat sekund.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn backends() -> wgpu::Backends {
+    let v = wgpu::Backends::VULKAN;
+    let real = |a: &wgpu::Adapter| a.get_info().device_type != wgpu::DeviceType::Cpu;
+    if cfg!(windows) && wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: v, ..Default::default() }).enumerate_adapters(v).iter().any(real) { v } else { wgpu::Backends::PRIMARY }
+}
 
 /// Czesc na karcie.
 pub struct Press {

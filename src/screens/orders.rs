@@ -1,0 +1,151 @@
+//! Zadania: lista zamowien, cele na zywo w czasie proby i karta z wynikiem.
+
+use super::trial::View;
+use crate::app::{App, Tab};
+use crate::model::{boat::Owner, order::*, report::Report};
+use crate::paint::{alpha, hex, Col, Weight::*};
+use crate::ui::*;
+
+const GOLD: u32 = 0xE9B63A;
+
+/// Kolko celu: puste, wypelniane postepem albo z ptaszkiem.
+fn tick(u: &mut Ui, x: f32, y: f32, r: f32, s: &State) {
+    u.p.disc(x, y, r, if s.done() { GREEN } else { u.l.edge });
+    if s.done() {
+        for (a, b) in [([-0.42, 0.02], [-0.1, 0.36]), ([-0.1, 0.36], [0.45, -0.32])] { u.p.line([x + a[0] * r, y + a[1] * r], [x + b[0] * r, y + b[1] * r], r * 0.26, INK) }
+    } else {
+        u.p.disc(x, y, r * 0.72, u.l.deep);
+        u.p.disc(x, y, r * 0.72 * (s.share() as f32).sqrt(), ACCENT);
+    }
+}
+/// Trzy medale z nazwami; oddaje szerokosc.
+fn medals(u: &mut Ui, x: f32, y: f32, m: Medals) -> f32 {
+    let s = u.s;
+    let mut at = x;
+    for (n, on) in Medals::NAMES.into_iter().zip(m.all()) {
+        let c: Col = if on { hex(GOLD) } else { u.l.edge };
+        u.p.disc(at + 7.0 * s, y - 4.5 * s, 7.0 * s, c);
+        if on { u.p.disc(at + 7.0 * s, y - 4.5 * s, 4.2 * s, hex(0xFFE08A)) }
+        at = u.text(at + 19.0 * s, y, n, 13.0, if on { Medium } else { Regular }, if on { u.l.text } else { u.l.sub }) + 16.0 * s;
+    }
+    at - x
+}
+
+/// Lista zamowien.
+pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
+    let s = u.s;
+    let b = [0.0, 54.0 * s, w, h - 54.0 * s];
+    let y0 = u.pane(6, b, 0.0);
+    let wide = (w - 24.0 * s).min(760.0 * s);
+    let x = (w - wide) / 2.0;
+    let mut y = y0 + 38.0 * s;
+    u.text(x + 4.0 * s, y, "Zadania od Urzędu Prób", 21.0, Bold, u.l.text);
+    y = u.p.wrap(x + 4.0 * s, y + 25.0 * s, wide - 8.0 * s, "Najpierw strzały z powierzchni, potem spod wody. Każde zadanie zaliczysz różnymi okrętami.", 14.5 * s, u.l.sub) + 6.0 * s;
+    for (i, o) in ALL.iter().enumerate() {
+        let (open, on, m) = (a.progress.open(i), a.order == Some(i), a.progress.medals(i));
+        let inner = wide - 36.0 * s;
+        let tx = x + 18.0 * s;
+        let lines = if open { u.p.lines(o.brief, 14.5 * s, inner) } else { 0 };
+        let high = if open { (62.0 + 20.0 * lines as f32 + 3.0 * 25.0 + 34.0 + 34.0 + 54.0) * s } else { 58.0 * s };
+        u.p.rect(x, y, wide, high, 10.0 * s, if open { u.l.back } else { u.l.deep });
+        u.p.frame(x, y, wide, high, 10.0 * s, if on { 2.0 } else { 1.0 } * s, if on { ACCENT } else { u.l.edge });
+        u.text(tx, y + 33.0 * s, &format!("{}. {}", i + 1, o.name), 18.0, Bold, if open { u.l.text } else { u.l.sub });
+        if !open {
+            u.right(x + wide - 18.0 * s, y + 33.0 * s, "zalicz poprzednie", 13.0, Regular, u.l.sub);
+            y += high + 12.0 * s;
+            continue;
+        }
+        let mut q = u.p.wrap(tx, y + 58.0 * s, inner, o.brief, 14.5 * s, u.l.text) + 6.0 * s;
+        for g in &o.goals {
+            tick(u, tx + 7.0 * s, q - 4.5 * s, 7.0 * s, &if m.passed { State::Done } else { State::Todo });
+            u.text(tx + 23.0 * s, q, g.text, 14.0, Regular, u.l.text);
+            q += 25.0 * s;
+        }
+        let price = a.progress.best(i).map_or(String::new(), |b| format!(", Twój rekord {}", num(b, 0)));
+        u.p.wrap(tx, q + 2.0 * s, inner, &format!("Budżet {} mln, oszczędnie do {}{price}", num(o.budget, 0), num(o.thrifty, 0)), 13.0 * s, u.l.sub);
+        medals(u, tx, q + 30.0 * s, m);
+        let r = [tx, y + high - 50.0 * s, (inner - 8.0 * s) / 2.0, 38.0 * s];
+        if u.button(r, if on { "Graj dalej" } else { "Weź gotowy okręt" }, true) {
+            if !on { a.open(o.starter()) }
+            a.take(Some(i));
+        }
+        let r = [r[0] + r[2] + 8.0 * s, r[1], r[2], r[3]];
+        if on { if u.button(r, "Zostaw zadanie", false) { a.take(None); a.tab = Tab::Orders } } else if u.button(r, "Płyń swoim", false) { a.take(Some(i)) }
+        y += high + 12.0 * s;
+    }
+    u.pane_end(6, b, 0.0, y);
+}
+
+/// Cele w rogu widoku proby.
+pub fn goals(v: &View, u: &mut Ui, f: R) {
+    let Some(run) = &v.run else { return };
+    let s = u.s;
+    // Pod celami jedno zdanie: jak idzie pierwszy z niezrobionych.
+    let now = run.goals.iter().find(|g| !g.done()).map_or("", |g| g.text());
+    let high = if now.is_empty() { 71.0 } else { 92.0 } * s;
+    let (x, y) = (f[0] + 10.0 * s, f[1] + f[3] - high - 10.0 * s);
+    let wide = (f[2] - 86.0 * s).min(330.0 * s);
+    let mut q = y + 18.0 * s;
+    u.p.rect(x, y, wide, high, 7.0 * s, alpha(NIGHT.back, 0.62));
+    let line = |u: &mut Ui, q: f32, text: &str, c: Col| {
+        let px = (13.0 * s).min(13.0 * s * (wide - 34.0 * s) / u.p.width(text, 13.0 * s, Medium).max(1.0));
+        u.p.text(x + 26.0 * s, q, text, px, Medium, c);
+    };
+    for (g, t) in run.goals.iter().zip(&run.order.goals) {
+        tick(u, x + 13.0 * s, q - 4.5 * s, 6.0 * s, g);
+        line(u, q, t.text, if g.done() { GREEN } else { NIGHT.text });
+        q += 21.0 * s;
+    }
+    if !now.is_empty() { line(u, q, now, ACCENT) }
+}
+
+/// Co gracz wybral na karcie wyniku.
+pub enum Choice { Close, Fix(Option<Owner>), Again, Next }
+
+/// Karta z wynikiem proby na srodku widoku.
+pub fn card(u: &mut Ui, v: &View, q: &Report, w: f32, h: f32) -> Option<Choice> {
+    let s = u.s;
+    let wide = (w - 24.0 * s).min(460.0 * s);
+    let inner = wide - 40.0 * s;
+    let won = v.run.as_ref().is_some_and(|r| r.medals(&v.t).passed);
+    let good = won || matches!(q.cause, crate::model::report::Cause::Good);
+    let title = if won { "Zadanie zaliczone" } else if good { "Udany strzał" } else if v.t.crushed.is_some() { "Okręt stracony" } else { "Tym razem się nie udało" };
+    let verdict = v.run.as_ref().filter(|r| r.done()).map(|r| r.verdict(&v.t));
+    let text = verdict.clone().unwrap_or(q.why.clone());
+    let hint = if verdict.is_some() { String::new() } else { q.hint.clone() };
+    let count = |u: &mut Ui, t: &str| if t.is_empty() { 0.0 } else { u.p.lines(t, 15.0 * s, inner) as f32 };
+    let (n, k) = (count(u, &text), count(u, &hint));
+    let shots: Vec<_> = q.shots.iter().rev().take(3).rev().collect();
+    let high = (58.0 + 21.0 * (n + k) + if k > 0.0 { 8.0 } else { 0.0 } + if v.run.is_some() { 34.0 } else { 0.0 } + 22.0 * (2 + shots.len()) as f32 + 74.0) * s;
+    let (x, y) = ((w - wide) / 2.0, ((h - high) / 2.0).max(60.0 * s));
+    u.p.rect(x, y, wide, high, 12.0 * s, u.l.back);
+    u.p.frame(x, y, wide, high, 12.0 * s, 2.0 * s, if good { GREEN } else { ACCENT });
+    let tx = x + 20.0 * s;
+    u.text(tx, y + 35.0 * s, title, 20.0, Bold, if good { GREEN } else { ACCENT });
+    let mut c = u.p.wrap(tx, y + 62.0 * s, inner, &text, 15.0 * s, u.l.text);
+    if k > 0.0 { c = u.p.wrap(tx, c + 8.0 * s, inner, &hint, 15.0 * s, ACCENT) }
+    if let Some(r) = &v.run { medals(u, tx, c + 14.0 * s, r.medals(&v.t)); c += 34.0 * s }
+    c += 8.0 * s;
+    u.row(tx, c, inner, "Największa głębokość", &format!("{} m, {}% do zgniecenia", num(q.deepest, 0), num(100.0 * q.share, 0)), u.l.text);
+    c += 22.0 * s;
+    u.row(tx, c, inner, "Zużyte powietrze", &format!("{}% butli", num(100.0 * q.air / q.bottles.max(1.0), 0)), u.l.text);
+    for l in shots { c += 22.0 * s; u.row(tx, c, inner, &format!("Rakieta {}", l.tube + 1), &l.text, u.l.text) }
+    let (bw, by) = ((inner - 10.0 * s) / 2.0, y + high - 54.0 * s);
+    let (l, r) = ([tx, by, bw, 40.0 * s], [tx + bw + 10.0 * s, by, bw, 40.0 * s]);
+    if won {
+        if u.button(l, "Płyń dalej", false) { return Some(Choice::Close) }
+        if u.button(r, "Lista zadań", true) { return Some(Choice::Next) }
+    } else if good {
+        if u.button(l, "Od nowa", false) { return Some(Choice::Again) }
+        if u.button(r, "Płyń dalej", true) { return Some(Choice::Close) }
+    } else {
+        if u.button(l, "Od nowa", false) { return Some(Choice::Again) }
+        if u.button(r, "Popraw okręt", true) { return Some(Choice::Fix(q.owner)) }
+        // Karta nie moze wiezic gracza: krzyzyk w rogu.
+        let z = [x + wide - 42.0 * s, y + 8.0 * s, 34.0 * s, 34.0 * s];
+        let m = [z[0] + z[2] / 2.0, z[1] + z[3] / 2.0];
+        for d in [1.0, -1.0] { u.p.line([m[0] - 6.0 * s, m[1] - 6.0 * s * d], [m[0] + 6.0 * s, m[1] + 6.0 * s * d], 2.0 * s, u.l.sub) }
+        if u.hit(z, "Zamknij") { return Some(Choice::Close) }
+    }
+    None
+}

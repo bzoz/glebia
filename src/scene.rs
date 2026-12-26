@@ -21,8 +21,13 @@ pub struct Scene {
     solids: Vec<Solid>,
     /// Okno w oczkach: lewy gorny rog w ukladzie swiata (x w prawo, y w dol od lustra).
     corner: [i64; 2],
-    /// Ile metrow okret przeplynal bez okna: przy szybkim rejsie jedzie samo tlo.
-    gone: f64,
+    /// Ile metrow okret przeplynal i zszedl bez okna: przy szybkim ruchu jedzie samo tlo.
+    gone: [f64; 2],
+    /// Czas proby po poprzedniej klatce; gdy skoczyl, swiat rodzi sie od nowa.
+    clock: f64,
+    /// Czy okno poprzednio lecialo za rakieta i o ile metrow jest przez to z boku okretu.
+    chased: bool,
+    side: f64,
     /// Poprzednie polozenie okretu i rakiet, z ktorego wynika predkosc scian.
     last: Option<([f64; 2], f64)>,
     rockets: Vec<[f64; 2]>,
@@ -32,16 +37,28 @@ pub struct Scene {
 }
 
 /// Najszybszy ruch okretu przez wode swiata [m/s].
-const CRUISE: f64 = 3.0;
+pub const CRUISE: f64 = 7.0;
 
 /// Od ktorej glebokosci zaczyna sie okno swiata.
 fn roof(depth: f64) -> f64 { (-SKY).max(depth - OVER) }
+/// Czy w oknie widac lustro wody. Wtedy pionowego ruchu nie da sie oddac tlu.
+pub fn shallow(depth: f64) -> bool { depth < OVER + 4.0 }
+
+/// Gorna krawedz okna, gdy leci za rakieta: rusza plynnie, dopiero gdy rakieta zbliza sie do starej krawedzi,
+/// i zostawia pod nia coraz wiecej miejsca na slup dymu. Druga liczba mowi, na ile kamera jest juz przy rakiecie.
+fn rise(size: Size, depth: f64, chase: Option<f64>) -> (f64, f64) {
+    let (old, h) = (roof(depth), (size.h as f32 * size.cell) as f64);
+    let Some(y) = chase else { return (old, 0.0) };
+    let from = (-old - 27.0).max(5.0);
+    let part = |over: f64| ((y - from) / over).clamp(0.0, 1.0);
+    (old.min(-(y + 27.0 + (0.4 * h - 27.0) * part(65.0))), part(150.0))
+}
 
 /// Kamera miesci sie w oknie: srodek pionu, wysokosc.
-pub fn frame(size: Size, depth: f64, mid: f64, high: f64, aspect: f64) -> (f64, f64) {
+pub fn frame(size: Size, depth: f64, chase: Option<f64>, mid: f64, high: f64, aspect: f64) -> (f64, f64) {
     let (w, h) = ((size.w as f32 * size.cell) as f64, (size.h as f32 * size.cell) as f64);
     let high = high.min(h - 1.0).min((w - 8.0) / aspect);
-    let top = roof(depth) + 0.5;
+    let top = rise(size, depth, chase).0 + 0.5;
     (mid.clamp(top + high / 2.0, (top + h - 1.0 - high / 2.0).max(top + high / 2.0)), high)
 }
 
@@ -50,22 +67,25 @@ impl Scene {
         let size = setup.size;
         let n = (size.w * size.h) as usize;
         let artist = Artist::new(device, queue, size.w * 2, size.h * 2);
-        Scene { world: World::with(device, queue, setup), artist, lids: vec![], setup, size, solids: vec![Solid::default(); n], corner: [0; 2], gone: 0.0, last: None, rockets: vec![], seen: 0, wet: vec![], spin: 0.0 }
+        let mut world = World::with(device, queue, setup);
+        // Plaski kadlub bylby tlokiem, wiec woda przeplywa na jego druga strone, jak naprawde wzdluz burt.
+        world.set_flow_around(0, 0.2);
+        Scene { world, artist, lids: vec![], setup, size, solids: vec![Solid::default(); n], corner: [0; 2], gone: [0.0; 2], clock: 0.0, chased: false, side: 0.0, last: None, rockets: vec![], seen: 0, wet: vec![], spin: 0.0 }
     }
     pub fn stats(&self) -> silnik::Stats { self.world.stats() }
 
     /// Okret w metrach okna.
     fn eye(&self, t: &Trial) -> Eye {
         let c = self.size.cell as f64;
-        Eye { at: [(-t.x - self.gone - self.corner[0] as f64 * c) as f32, (t.depth - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: t.angle() as f32 }
+        Eye { at: [(-t.x - self.gone[0] - self.corner[0] as f64 * c) as f32, (t.depth - self.gone[1] - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: t.angle() as f32 }
     }
     fn missile(&self, f: &Flight) -> Eye {
         let c = self.size.cell as f64;
-        Eye { at: [(-f.x - self.gone - self.corner[0] as f64 * c) as f32, (-f.y - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: -f.tilt as f32 }
+        Eye { at: [(-f.x - self.gone[0] - self.corner[0] as f64 * c) as f32, (-f.y - self.gone[1] - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: -f.tilt as f32 }
     }
 
     /// Jedna klatka: `dt` to czas proby, ktory wlasnie minal.
-    pub fn step(&mut self, t: &Trial, shape: &Shape, dt: f64, real: f64) {
+    pub fn step(&mut self, t: &Trial, shape: &Shape, chase: Option<usize>, dt: f64, real: f64) {
         let c = self.size.cell as f64;
         let (w, h) = (self.size.w as i64, self.size.h as i64);
         let mid = (shape.nose() + shape.tail()) / 2.0;
@@ -73,18 +93,34 @@ impl Scene {
         let step = dt.min(real);
         // W plaskim swiecie szybki kadlub pcha przed soba wal wody, wiec nadmiar drogi przejmuje tlo.
         if let (Some((p, _)), true) = (self.last, step > 0.0) {
-            let way = -t.x - self.gone - p[0];
-            let over = way - way.clamp(-CRUISE * step, CRUISE * step);
-            self.gone += over;
-            self.world.sail([over as f32, 0.0]);
+            let way = [-t.x - self.gone[0] - p[0], t.depth - self.gone[1] - p[1]];
+            let mut over = way.map(|w| w - w.clamp(-CRUISE * step, CRUISE * step));
+            if shallow(t.depth) || chase.is_some() { over[1] = 0.0 }
+            for i in 0..2 { self.gone[i] += over[i] }
+            self.world.sail(over.map(|x| x as f32));
         }
-        let at = [-t.x - self.gone, t.depth];
         // Okno stoi, dopoki okret nie odjedzie o cale oczko.
-        let want = [((at[0] - mid) / c).round() as i64 - w / 2, (roof(t.depth) / c).round() as i64];
-        let fresh = self.last.is_none() || t.events.len() < self.seen || (0..2).any(|i| (want[i] - self.corner[i]).abs() > 24) || self.wet.len() != t.holds.len();
+        let fly = chase.and_then(|i| t.flights.get(i));
+        let (top, near) = rise(self.size, t.depth, fly.map(|f| f.y));
+        self.side = fly.map_or(0.0, |f| (-f.x + t.x + mid) * near);
+        let aim = |gone: [f64; 2]| [((-t.x - gone[0] - mid + self.side) / c).round() as i64 - w / 2, ((top - gone[1]) / c).round() as i64];
+        let mut want = aim(self.gone);
+        // Nad woda szybki lot przejmuje tlo, tak samo jak szybki rejs.
+        if fly.is_some() && top + h as f64 * c < -8.0 {
+            let most = (40.0 * step / c).ceil() as i64;
+            let over = [0, 1].map(|i| { let d = want[i] - self.corner[i]; (d - d.clamp(-most, most)) as f64 * c });
+            for i in 0..2 { self.gone[i] += over[i] }
+            self.world.sail(over.map(|x| x as f32));
+            want = aim(self.gone);
+        }
+        let at = [-t.x - self.gone[0], t.depth - self.gone[1]];
+        let jump = (t.time - self.clock - dt).abs() > 0.5;
+        self.clock = t.time;
+        let fresh = self.last.is_none() || jump || self.chased && fly.is_none() || t.events.len() < self.seen || (0..2).any(|i| (want[i] - self.corner[i]).abs() > 24) || self.wet.len() != t.holds.len();
+        self.chased = fly.is_some();
         let by = [want[0] - self.corner[0], want[1] - self.corner[1]];
         self.corner = want;
-        self.world.set_sea(silnik::Sea { level: (-want[1] as f64 * c) as f32, waves: t.sea.wave.height as f32, wind: 4.0, night: 0.6 });
+        self.world.set_sea(silnik::Sea { level: (-want[1] as f64 * c - self.gone[1]) as f32, waves: t.sea.wave.height as f32, wind: 4.0, night: 0.6 });
 
         let v = match self.last { Some((p, _)) if !fresh && step > 0.0 => [0, 1].map(|i| ((at[i] - p[i]) / step).clamp(-12.0, 12.0) as f32), _ => [0.0; 2] };
         let turn = match self.last { Some((_, a)) if !fresh && step > 0.0 => ((t.angle() - a) / step).clamp(-0.5, 0.5) as f32, _ => 0.0 };
@@ -95,7 +131,6 @@ impl Scene {
             self.seen = t.events.len();
             self.wet = t.holds.iter().map(|q| q.water).collect();
         } else if by != [0, 0] { self.world.shift([by[0] as i32, by[1] as i32]) }
-        let _ = h;
         self.paint(t, shape, step);
         if step <= 0.0 { return }
         self.events(t, shape);
@@ -119,8 +154,6 @@ impl Scene {
         let deck = q.ro + q.hump;
         let (tw, tl) = (t.sheet.tube[0], t.sheet.tube[1]);
         let mouth = |i: usize| match t.tubes[i] { TubeState::Ready => false, TubeState::Busy { left, .. } => left < 3.0, TubeState::Empty { .. } => true };
-        let sail = q.sail_outline();
-        let sail_x = sail.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
         let hurt = t.crushed;
         let kind = |x: f64, z: f64| -> i16 {
             for (i, at) in t.sheet.tubes.iter().enumerate() {
@@ -148,8 +181,7 @@ impl Scene {
                 if hurt.is_some_and(|i| { let r = &t.sheet.rooms[i]; x < r.bow - 1.0 && x > r.stern + 1.0 }) { return silnik::OPEN }
                 return silnik::FRAME;
             }
-            if x > sail_x.0 && x < sail_x.1 && z > 0.0 && crate::shape::inside(&sail, x, z) { return silnik::STEEL }
-            if x < -q.half && q.in_fin(x, z) { return silnik::STEEL }
+            // Kiosk i stery sa waskie: w plaskim swiecie bylyby tamami, wiec woda je mija, a widac sam obraz.
             silnik::OPEN
         };
         for y in y0..y1 {
@@ -168,7 +200,7 @@ impl Scene {
         let (d, long) = (t.sheet.rocket.diameter, t.sheet.rocket.length);
         self.rockets.resize(t.flights.len(), [f64::NAN; 2]);
         for (i, f) in t.flights.iter().enumerate() {
-            let now = [-f.x - self.gone, -f.y];
+            let now = [-f.x - self.gone[0], -f.y - self.gone[1]];
             let was = std::mem::replace(&mut self.rockets[i], now);
             if matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke)) { continue }
             let e = self.missile(f);
@@ -221,8 +253,12 @@ impl Scene {
         let tanks = [q.half + q.bow * 0.35, -q.half - q.stern * 0.2];
         for x in tanks {
             let mut gas = |z: f64, rate: f64, v: [f32; 2], m: Matter| if rate > 0.01 { self.world.add(Source { at: e.to(x, z), half: [1.4, 0.3], matter: m, rate: rate as f32, v, temp: 12.0 }) };
-            gas(q.top(x) + 0.7, t.vented / thick / 2.0, [0.0, -3.0], Matter::Air);
+            // Odpowietrzniki sa waskie, wiec w przekroju strumien jest gestszy niz srednia po szerokosci.
+            gas(q.top(x) + 0.7, t.vented / thick / 2.0 * 2.5, [0.0, -6.0], Matter::Air);
             gas(q.bottom(x) - 0.7, t.spilled / thick / 2.0, [0.0, 2.0], Matter::Air);
+        }
+        if t.vented > 0.0 && t.depth < q.ro + 1.5 {
+            for x in tanks { self.world.burst(Burst { at: e.to(x, q.top(x) + 0.5), half: [1.0, 0.2], what: Mote::Drop, count: 5, v: [0.0, -9.0], spread: 2.5 }) }
         }
         if t.blown > 0.0 && t.flooded() > 0.01 {
             for x in tanks {
@@ -284,17 +320,19 @@ impl Scene {
         let mood = Mood {
             time: t.time as f32,
             lids: self.lids.clone(),
-            loaded: t.tubes.iter().map(|q| !matches!(q, TubeState::Empty { .. })).collect(),
+            loaded: (0..t.tubes.len()).map(|i| !matches!(t.tubes[i], TubeState::Empty { .. }) && t.lift(i).is_none()).collect(),
             power: (0.15 + 0.85 * t.v / t.sheet.speed.max(0.1)) as f32,
             screw: self.spin,
             alarm: t.holds.iter().any(|q| q.hole > 0.0),
             crushed: t.crushed.map(|i| i as u32),
         };
         let long = t.sheet.rocket.length;
-        let shots: Vec<Missile> = t.flights.iter().filter(|f| !matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke))).map(|f| {
+        let mut shots: Vec<Missile> = t.flights.iter().filter(|f| !matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke))).map(|f| {
             let e = self.missile(f);
             (Eye { at: e.to(0.0, -long / 2.0), ..e }, if matches!(f.phase, Phase::Burn { .. }) { 1.0 } else { 0.0 })
         }).filter(|(e, _)| e.at[1] > -30.0).map(|(e, burning)| Missile { pose: pose(e), burning }).collect();
+        let boat = self.eye(t);
+        shots.extend((0..t.tubes.len()).filter_map(|i| t.lift(i).map(|z| Missile { pose: pose(Eye { at: boat.to(t.sheet.tubes[i], z), ..boat }), burning: 0.0 })));
         self.artist.flood = t.flooded() as f32;
         let art = self.artist.draw(&t.project, &t.sheet, q, &pose(self.eye(t)), &mood, &shots);
         self.world.set_art(art);
@@ -311,8 +349,8 @@ impl Scene {
     pub fn draw(&mut self, t: &Trial, target: &wgpu::TextureView, format: wgpu::TextureFormat, field: [f32; 4], at: f32, cam: (f64, f64)) {
         let k = field[3] / cam.1 as f32;
         let e = self.eye(t);
-        let x0 = e.at[0] - (at - field[0]) / k;
-        let y0 = (cam.0 - cam.1 / 2.0 - self.corner[1] as f64 * self.size.cell as f64) as f32;
+        let x0 = e.at[0] + self.side as f32 - (at - field[0]) / k;
+        let y0 = (cam.0 - cam.1 / 2.0 - self.gone[1] - self.corner[1] as f64 * self.size.cell as f64) as f32;
         self.world.draw(target, format, &View { rect: [x0, y0, x0 + field[2] / k, y0 + field[3] / k], field, white: 1.0, top: 1.0 });
     }
 }

@@ -3,6 +3,9 @@
 use super::{boat::*, shot::*, *};
 
 const DT: f64 = 0.02;
+/// Od jakiej czesci glebokosci zgniecenia kadlub trzeszczy i od jakiej cieknie.
+pub const CREAK: f64 = 0.7;
+pub const LEAK: f64 = 0.9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sea { pub wave: Wave, pub bottom: f64 }
@@ -65,6 +68,24 @@ pub struct Flight {
     pub muzzle: f64,
     /// Predkosc przy zaplonie.
     pub ignition: f64,
+    /// Chwila odpalenia i to, co wtedy bylo: glebokosc pokrywy, predkosc okretu, jego pelny kat,
+    /// nadcisnienie, na ktore starczylo powietrza [kPa], i powietrze w butlach przed strzalem [bar m3].
+    pub time: f64,
+    pub hatch: f64,
+    pub speed: f64,
+    pub angle: f64,
+    pub over: f64,
+    pub air: f64,
+}
+
+/// Stan w chwili zgniecenia: potem okret tonie, wiec najwieksza glebokosc i przechyl nic juz nie mowia.
+#[derive(Clone, Copy, Debug)]
+pub struct Lost {
+    pub time: f64,
+    pub depth: f64,
+    pub worst_pitch: f64,
+    /// O ile ton okret byl za ciezki.
+    pub heavy: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,6 +136,11 @@ pub struct Trial {
     pub worst_pitch: f64,
     pub events: Vec<(f64, Event)>,
     rest: f64,
+    /// Powietrze wydane z butli od poczatku proby [bar m3]; samo `air` rosnie z powrotem na powierzchni.
+    pub used: f64,
+    /// Najwieksza glebokosc, jaka zadal gracz, zanim kadlub pekl.
+    pub aimed: f64,
+    pub lost: Option<Lost>,
 }
 
 impl Trial {
@@ -154,6 +180,9 @@ impl Trial {
             worst_pitch: 0.0,
             events: vec![],
             rest: 0.0,
+            used: 0.0,
+            aimed: 0.0,
+            lost: None,
             project: project.clone(),
             sheet,
         };
@@ -192,6 +221,9 @@ impl Trial {
         for (h, r) in self.holds.iter().zip(&s.rooms) { sum = (sum.0 + h.water, sum.1 + h.water * (r.bow + r.stern) / 2.0) }
         sum
     }
+    fn bore(&self) -> f64 { std::f64::consts::PI * self.sheet.tube[0].powi(2) / 4.0 * self.sheet.tube[1] }
+    /// Powietrze na jeden wyrzut tym nadcisnieniem [bar m3].
+    pub fn need(&self, over: f64) -> f64 { (pressure(self.hatch()) + over) / 100.0 * self.bore() }
     /// Woda, ktora wypelni rure po strzale [t].
     fn refill(&self) -> f64 { self.sheet.after + self.sheet.rocket.mass / 1e3 }
     pub fn noise(&self) -> [(&'static str, f64); 4] { self.sheet.noise(&self.project, self.v, self.depth) }
@@ -209,14 +241,26 @@ impl Trial {
             if self.angle().abs().to_degrees() > 1.5 { return Some("Za duży przechył do startu z windy".into()) }
             return None;
         }
+        if t.launch == Launch::Air && self.need(t.pressure) > self.air { return Some("Za mało powietrza w butlach. Naładujesz je na powierzchni".into()) }
         if self.hatch() < 0.0 { return None }
         let s = eject(&self.sheet.slug, self.hatch(), t.pressure, self.v, &self.sea.wave);
         if s.g > 10.0 { return Some("Rakieta pęknie w rurze".into()) }
         if !s.out { return Some("Rakieta nie wyjdzie z wody".into()) }
         if self.dummy { return None }
         if s.ignition < 5.0 { return Some("Rakieta ledwie wyskoczy z wody".into()) }
-        if s.tilt + self.angle().abs() > 25f64.to_radians() { return Some("Prąd przewróci rakietę. Zwolnij".into()) }
+        // Wzor jest ostrozny, wiec o przewroceniu rozstrzyga ten sam rachunek co w probie.
+        let falls = || self.again(&self.shot(0), |_| ()).phase == Phase::Done(Fate::Toppled);
+        if s.tilt + self.angle().abs() > 25f64.to_radians() && falls() { return Some("Prąd przewróci rakietę. Zwolnij".into()) }
         None
+    }
+    /// Rakieta jadaca winda: wysokosc jej dolu nad osia kadluba.
+    pub fn lift(&self, tube: usize) -> Option<f64> {
+        let TubeState::Busy { left, all } = self.tubes[tube] else { return None };
+        if self.project.tubes()?.2.launch != Launch::Lift { return None }
+        // Najpierw pokrywa, na koncu blokada stolu.
+        let k = ((all - left - 20.0) / (all - 35.0)).clamp(0.0, 1.0);
+        let deck = self.sheet.outer / 2.0 + self.sheet.hump;
+        Some(deck - self.sheet.tube[1] * (1.0 - k))
     }
     fn say(&mut self, e: Event) { self.events.push((self.time, e)) }
     pub fn seen(&self, e: Event) -> bool { self.events.iter().any(|q| q.1 == e) }
@@ -228,6 +272,7 @@ impl Trial {
 
     fn tick(&mut self) {
         self.time += DT;
+        if self.crushed.is_none() { self.aimed = self.aimed.max(self.orders.depth) }
         self.tanks();
         if self.fixed { self.v = self.orders.speed } else { self.motion() }
         self.hull();
@@ -251,6 +296,7 @@ impl Trial {
             let most = self.sheet.air.max(1.0);
             let n = (60.0 * most / 250.0 * (self.air / most).max(0.05) * DT).min(self.air);
             self.air -= n;
+            self.used += n;
             self.trapped += n;
             self.blown = n / bar / DT;
         } else if self.orders.depth <= 0.0 && self.depth < self.sheet.outer * 0.75 && self.trapped < vb * bar {
@@ -294,8 +340,9 @@ impl Trial {
         let most = 0.5 * RHO * 30.0 * 0.6 * self.v * self.v;
         let planes = if self.orders.blow { 0.0 } else { (-(0.02 * z + 0.6 * w) * m * 0.05 * G).clamp(-most, most) };
         // Zbiornik kompensacyjny.
-        let fix = if surface || !(self.project.boat.hover || self.v < 3.0) { 0.0 } else { (0.3 * z + 15.0 * w).clamp(-40.0, 40.0) };
         let tank = s.comp;
+        // Na rozkaz wynurzenia pompuje za burte wszystko, wiec okret idzie w gore takze bez predkosci.
+        let fix = if surface && !afloat { tank.volume * RHO } else if surface || !(self.project.boat.hover || self.v < 3.0) { 0.0 } else { (0.3 * z + 15.0 * w).clamp(-40.0, 40.0) };
         let cmd = (load + (m - s.lift) + fix).clamp(tank.water - tank.volume * RHO, tank.water);
         self.pumped += (cmd - self.pumped).clamp(-tank.pump * DT, tank.pump * DT);
         let lift = RHO * under * (s.solid + s.ballast * (1.0 - self.flooded()));
@@ -339,12 +386,13 @@ impl Trial {
 
     fn hull(&mut self) {
         let k = self.depth / self.sheet.crush;
-        if k > 0.7 && !self.seen(Event::Creak) { self.say(Event::Creak) }
+        if k > CREAK && !self.seen(Event::Creak) { self.say(Event::Creak) }
         if self.holds.is_empty() { return }
         let i = self.weak();
-        if k > 0.9 && self.holds[i].hole == 0.0 { self.holds[i].hole = 0.1; self.say(Event::Leak(i)) }
+        if k > LEAK && self.holds[i].hole == 0.0 { self.holds[i].hole = 0.1; self.say(Event::Leak(i)) }
         if k > 1.0 && self.crushed.is_none() {
             self.crushed = Some(i);
+            self.lost = Some(Lost { time: self.time, depth: self.depth, worst_pitch: self.worst_pitch, heavy: self.sheet.mass + self.load().0 - self.pumped - self.sheet.lift });
             for h in &mut self.holds { h.hole = 1.0 }
             self.holds[i].hole = 4.0;
             self.say(Event::Crushed(i));
@@ -391,13 +439,19 @@ impl Trial {
         }
     }
 
+    /// Rakieta w rurze, tuz przed wyrzutem.
+    fn shot(&self, i: usize) -> Flight {
+        let (s, x, axis, angle) = (self.sheet.slug, self.sheet.tubes[i], self.depth, self.angle());
+        let over = self.project.tubes().map_or(0.0, |q| q.2.pressure);
+        Flight {
+            tube: i, phase: Phase::Tube, x: self.x + x, y: -axis, vx: self.v, vy: 0.0, tilt: -angle, spin: 0.0, mass: s.mass, gimbal: 0.0, age: 0.0, top: -axis, most: 0.0, muzzle: 0.0, ignition: 0.0,
+            time: self.time, hatch: self.hatch(), speed: self.v, angle, over, air: self.air,
+        }
+    }
     fn launch(&mut self, i: usize, tube: &Tube, mass: f64) {
         let s = self.sheet.slug;
-        let (x, axis) = (self.sheet.tubes[i], self.depth);
-        let angle = self.angle();
-        let mut f = Flight {
-            tube: i, phase: Phase::Tube, x: self.x + x, y: -axis, vx: self.v, vy: 0.0, tilt: -angle, spin: 0.0, mass: s.mass, gimbal: 0.0, age: 0.0, top: -axis, most: 0.0, muzzle: 0.0, ignition: 0.0,
-        };
+        let x = self.sheet.tubes[i];
+        let mut f = Flight { over: 0.0, ..self.shot(i) };
         self.say(Event::Fired(i));
         if tube.launch == Launch::Lift {
             // Rakieta stoi na stole nad pokladem.
@@ -413,11 +467,13 @@ impl Trial {
         let mut over = tube.pressure;
         if tube.launch == Launch::Air {
             // Powietrza moze zabraknac.
-            let volume = std::f64::consts::PI * self.sheet.tube[0].powi(2) / 4.0 * self.sheet.tube[1];
-            let need = (pressure(self.hatch()) + over) / 100.0 * volume;
+            let volume = self.bore();
+            let need = self.need(over);
             if need > self.air { over = (self.air / volume * 100.0 - pressure(self.hatch())).max(0.0) }
+            self.used += need.min(self.air);
             self.air = (self.air - need).max(0.0);
         }
+        f.over = over;
         let a = s.push(over);
         f.muzzle = (2.0 * a * s.length).max(0.0).sqrt();
         self.tubes[i] = TubeState::Empty { water: 0.0 };
@@ -435,6 +491,27 @@ impl Trial {
             self.spin += kick * x / (2.0 * self.sheet.mass * self.sheet.length.powi(2) / 16.0);
         }
         self.flights.push(f);
+    }
+
+    /// Nowe makiety w pustych rurach. Tylko w Basenie prob, gdzie okret stoi na uwiezi.
+    pub fn reload(&mut self) {
+        if self.fixed && self.dummy { for t in &mut self.tubes { if matches!(t, TubeState::Empty { .. }) { *t = TubeState::Ready } } }
+    }
+    /// Ten sam strzal jeszcze raz, w tej samej chwili fali, ale z tym, co zmieni `change`: predkoscia `v`, glebokoscia,
+    /// katem, wyrzutnia albo rakieta. Okret trzyma predkosc i kat, powietrza nie brakuje. Kosztuje do ok. 1 ms: nie co klatke.
+    pub fn again(&self, f: &Flight, change: impl Fn(&mut Trial)) -> Flight {
+        let mut t = Trial::new(&self.project, self.sea);
+        t.sheet = self.sheet.clone();
+        (t.dummy, t.fixed, t.time, t.v, t.air) = (self.dummy, true, f.time, f.speed, f64::MAX);
+        t.depth = f.hatch + t.sheet.outer / 2.0 + t.sheet.hump;
+        t.pitch = f.angle - t.sway();
+        if let Some((_, _, q)) = t.project.tubes_mut() { q.pressure = f.over }
+        change(&mut t);
+        let Some(tube) = t.project.tubes().map(|q| q.2.clone()) else { return *f };
+        t.launch(f.tube, &tube, t.sheet.rocket.mass / 1e3);
+        let Some(mut q) = t.flights.pop() else { return *f };
+        while !matches!(q.phase, Phase::Done(_)) && q.age < 300.0 { t.time += DT; t.fly(&mut q) }
+        q
     }
 
     fn fly(&mut self, f: &mut Flight) {

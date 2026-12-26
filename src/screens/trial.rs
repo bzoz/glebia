@@ -1,8 +1,9 @@
 //! Proba morska: sterowanie, wskazniki i widok.
 
 use crate::app::App;
+use crate::screens::orders::{self, Choice};
 use crate::draw::{self, Eye, Marks};
-use crate::model::{shot::Wave, trial::*, *};
+use crate::model::{order::{Need, Run, ALL}, report::Report, shot::Wave, trial::*, *};
 use crate::paint::{alpha, blend, hex, Col, Weight::*, V2};
 use crate::ui::*;
 
@@ -26,11 +27,25 @@ pub struct View {
     pub spent: f64,
     pub field: R,
     pub at: f32,
+    /// Zaslona po przewinieciu czasu: 1 zakrywa widok, 0 go odslania.
+    veil: f32,
+    /// Za ktora rakieta leci kamera i ktora gracz kazal juz zostawic.
+    pub chase: Option<usize>,
+    left: Option<usize>,
+    /// Podejscie do zamowienia, karta z wynikiem i ile zdarzen juz podsumowala.
+    pub run: Option<Run>,
+    pub card: Option<Report>,
+    told: usize,
+    quiet: f32,
+    won: bool,
+    /// Ostrzezenie przed strzalem i kiedy je policzono.
+    warn: (f64, Option<String>),
 }
 impl View {
-    pub fn new(p: &Project) -> View {
-        let t = Trial::new(p, Sea { wave: Wave { height: 1.2, period: 7.0 }, bottom: 400.0 });
-        View { cam: [0.0, 14.0], high: 100.0, rate: 1.0, now: 1.0, paused: false, aim_depth: 0.0, next: 0, history: vec![], sampled: -1.0, word: String::new(), spent: 0.0, field: [0.0; 4], at: 0.0, t }
+    pub fn new(p: &Project, order: Option<usize>) -> View {
+        let order = order.map(|i| &ALL[i]);
+        let t = order.map_or_else(|| Trial::new(p, Sea { wave: Wave { height: 1.2, period: 7.0 }, bottom: 400.0 }), |o| o.trial(p));
+        View { run: order.map(Run::new), card: None, told: 0, quiet: 0.0, won: false, warn: (-1.0, None), cam: [0.0, 14.0], high: 100.0, rate: 1.0, now: 1.0, paused: false, aim_depth: t.orders.depth, next: 0, history: vec![], sampled: -1.0, word: String::new(), spent: 0.0, field: [0.0; 4], at: 0.0, veil: 0.0, chase: None, left: None, t }
     }
     /// Czy trwa cos, co warto ogladac w zwolnionym tempie.
     fn busy(&self) -> bool { self.t.flights.iter().any(|f| matches!(f.phase, Phase::Tube | Phase::Water | Phase::Coast { .. }) || matches!(f.phase, Phase::Burn { t } if t < 1.5)) }
@@ -39,14 +54,72 @@ impl View {
         let opening = self.t.tubes.iter().any(|q| matches!(q, TubeState::Busy { left, .. } if *left < 3.0));
         let goal = if self.paused { 0.0 } else if self.busy() { 0.45 } else if flying || opening || self.t.crushed.is_some() { self.rate.min(1.0) } else { self.rate };
         self.now = if self.paused { 0.0 } else { goal };
+        // Morze z czastek plynie w prawdziwym czasie: przy lustrze szybszy okret rozerwalby je na strzepy.
+        if live.is_some() && crate::scene::shallow(self.t.depth) { self.now = self.now.min((0.8 * crate::scene::CRUISE / self.t.w.abs().max(0.01)) as f32) }
         self.spent = (dt * self.now) as f64;
         self.t.step(self.spent);
-        if self.t.time - self.sampled > 0.5 {
-            self.sampled = self.t.time;
-            let t = &self.t;
-            self.history.push([t.depth as f32, t.v as f32, t.pitch as f32, t.air as f32, (t.depth / t.sheet.crush) as f32]);
-            if self.history.len() > 240 { self.history.remove(0); }
+        self.sample();
+        self.judge(dt);
+        self.veil = (self.veil - dt * 1.6).max(0.0);
+        // Kamera leci za ostatnia rakieta, gdy nic juz nie wychodzi z rur.
+        let calm = self.t.queue.is_empty() && !self.t.flights.iter().any(|f| matches!(f.phase, Phase::Tube | Phase::Water | Phase::Coast { .. })) && self.t.tubes.iter().all(|q| !matches!(q, TubeState::Busy { .. }));
+        let was = self.chase;
+        self.chase = (0..self.t.flights.len()).rev().find(|&i| calm && self.left != Some(i) && matches!(self.t.flights[i].phase, Phase::Burn { t } if t > 0.5));
+        if was.is_some() && self.chase.is_none() { self.veil = 1.0 }
+        self.aim(dt, shape);
+        if was.is_some() && self.chase.is_none() { self.aim(100.0, shape) }
+        // Swiat z czastek ma okno skonczonej wielkosci.
+        if let Some(q) = live { (self.cam[1], self.high) = crate::scene::frame(q.size, self.t.depth, self.chase.map(|i| self.t.flights[i].y), self.cam[1], self.high, 1.0 / shape) }
+    }
+    /// Sprawdza cele i po strzale albo stracie okretu szykuje karte z wynikiem.
+    fn judge(&mut self, dt: f32) {
+        let t = &self.t;
+        if let Some(r) = &mut self.run { r.update(t) }
+        self.quiet = if self.still() { self.quiet + dt * self.now.min(1.0) } else { 0.0 };
+        // Basen prob: nastepna makieta laduje sie sama.
+        if t.fixed && t.dummy && self.quiet > 1.5 && t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. })) { self.t.reload() }
+        let t = &self.t;
+        let done = self.run.as_ref().is_some_and(|r| r.medals(t).passed);
+        let news = t.events[self.told.min(t.events.len())..].iter().any(|e| match e.1 { Event::Crushed(_) => true, Event::Ended(_, f) => !t.dummy && f != Fate::Flew || t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. })) && !t.dummy, _ => false });
+        let wait = if t.crushed.is_some() { 5.0 } else { 1.5 };
+        if self.card.is_none() && self.quiet > wait && (news || done && !self.won) {
+            self.told = t.events.len();
+            self.won |= done;
+            self.card = Some(Report::of(t, self.run.as_ref()));
         }
+    }
+    fn sample(&mut self) {
+        let t = &self.t;
+        if t.time - self.sampled <= 0.5 { return }
+        self.sampled = t.time;
+        self.history.push([t.depth as f32, t.v as f32, t.pitch as f32, t.air as f32, (t.depth / t.sheet.crush) as f32]);
+        if self.history.len() > 240 { self.history.remove(0); }
+    }
+    /// Czy okret jest juz tam, gdzie kazal gracz.
+    fn there(&self) -> bool {
+        let t = &self.t;
+        if t.orders.depth <= 0.0 { t.surfaced() && t.flooded() < 0.02 } else { (t.depth - t.orders.depth).abs() < 2.0 && t.w.abs() < 0.08 && t.flooded() > 0.99 }
+    }
+    /// Nic nie leci i zadna wyrzutnia nie pracuje.
+    fn still(&self) -> bool { let t = &self.t; t.queue.is_empty() && t.tubes.iter().all(|q| !matches!(q, TubeState::Busy { .. })) && t.flights.iter().all(|f| matches!(f.phase, Phase::Done(_))) }
+    /// Czy da sie przewinac: nic nie leci, a jest na co czekac.
+    fn dull(&self) -> bool {
+        let t = &self.t;
+        t.crushed.is_none() && self.still() && t.depth < 0.95 * t.sheet.crush && !self.there()
+    }
+    /// Przewija do celu albo do chwili, w ktorej dzieje sie cos waznego.
+    fn skip(&mut self) {
+        let (seen, start) = (self.t.events.len(), self.t.time);
+        while !self.there() && self.t.time - start < 1500.0 && self.t.depth < 0.95 * self.t.sheet.crush {
+            self.t.step(0.1);
+            self.sample();
+            if let Some(r) = &mut self.run { r.update(&self.t) }
+            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom)) { break }
+        }
+        self.veil = 1.0;
+        self.aim(100.0, 1.0);
+    }
+    fn aim(&mut self, dt: f32, shape: f64) {
         // Kamera: okret i powierzchnia razem, a po odpaleniu takze rakieta.
         let t = &self.t;
         let mut top = -14.0f64;
@@ -56,18 +129,24 @@ impl View {
         if t.depth > 130.0 && top > -20.0 { top = t.depth - 90.0 }
         let high = (low - top).max(t.sheet.length * 0.62).max(t.sheet.length * 1.12 * shape);
         let k = 1.0 - (-dt as f64 * 1.8).exp();
+        self.cam[0] = t.x;
+        if let Some(f) = self.chase.map(|i| &t.flights[i]) {
+            let high = 115.0f64.max(t.sheet.rocket.length * 5.0);
+            self.high += (high - self.high) * k;
+            // Kamera ma predkosc rakiety, a wygladzamy tylko odchylke.
+            self.cam[1] -= f.vy * dt as f64 * self.now as f64;
+            self.cam[1] += (-f.y + 0.15 * self.high - self.cam[1]) * k;
+            return;
+        }
         self.high += (high - self.high) * k;
         self.cam[1] += ((low + top) / 2.0 - self.cam[1]) * k;
-        self.cam[0] = t.x;
-        // Swiat z czastek ma okno skonczonej wielkosci.
-        if let Some(q) = live { (self.cam[1], self.high) = crate::scene::frame(q.size, t.depth, self.cam[1], self.high, 1.0 / shape) }
     }
 }
 
 fn story(t: &Trial) -> (String, Col) {
     let why = |f: &Flight, e: Fate| match e {
         Fate::Sank => "Rakieta nie doszła do powierzchni. Podejdź płycej albo zwiększ ciśnienie wyrzutu.".to_string(),
-        Fate::Splash => "Makieta wyskoczyła i spadła do wody.".to_string(),
+        Fate::Splash => format!("Makieta wyskoczyła na {} m i spadła do wody.", num((f.top - t.sheet.rocket.length / 2.0).max(0.0), 1)),
         Fate::Toppled => format!("Rakieta się przewróciła. Przy zapłonie miała {} m/s, a okręt płynął {} w.", num(f.ignition, 0), num(t.v / KNOT, 1)),
         Fate::Broke => "Rakieta pękła w rurze. Zmniejsz ciśnienie wyrzutu.".to_string(),
         Fate::Flew => "Rakieta leci. Na poligonie wyląduje za kilkanaście minut.".to_string(),
@@ -75,24 +154,33 @@ fn story(t: &Trial) -> (String, Col) {
     let c = NIGHT.text;
     // Bez zadnego zdarzenia liczy sie samo polozenie.
     let Some((at, e)) = t.events.last().copied() else {
+        if t.orders.blow { return ("Sprężone powietrze wypycha wodę z balastu dołem.".into(), c) }
+        if t.venting && t.surfaced() { return ("Powietrze ucieka górą, a woda wchodzi do balastu dołem. Okręt robi się coraz cięższy.".into(), c) }
         if t.venting { return ("Powietrze ucieka górą, a woda wchodzi do balastu dołem.".into(), c) }
+        if t.w.abs() > 0.15 && !t.surfaced() { return (if t.w > 0.0 { "Okręt schodzi w dół." } else { "Okręt idzie w górę." }.into(), c) }
         if !t.surfaced() { return ("Okręt wisi w wodzie: waży tyle, ile woda, którą wypiera.".into(), c) }
         return ("Okręt leży na wodzie. Puste zbiorniki balastowe trzymają go na powierzchni. Ustaw głębokość, żeby się zanurzyć.".into(), c);
     };
     let old = t.time - at > 40.0;
+    let lift = t.project.tubes().is_some_and(|q| q.2.launch == Launch::Lift);
     match e {
         Event::Crushed(_) => ("Kadłub nie wytrzymał ciśnienia. Najdłuższy przedział zgniotło pierwszy.".into(), RED),
         Event::Leak(_) => ("Przeciek! Woda wpada do przedziału. Wynurzaj się.".into(), RED),
         Event::Creak if t.depth > 0.65 * t.sheet.crush => ("Kadłub trzeszczy. Do zgniecenia zostało niewiele.".into(), ACCENT),
         Event::Bottom => ("Okręt leży na dnie.".into(), RED),
+        Event::Open(_) if lift => ("Winda wynosi rakietę na pokład. To trwa 4 minuty, a okręt musi stać równo.".into(), c),
         Event::Open(_) => ("Pokrywa się otwiera. Ciśnienie w rurze zrównuje się z wodą.".into(), c),
         Event::Fired(_) => ("Gaz wypycha rakietę z rury.".into(), c),
+        Event::Broached(_) if t.dummy => ("Makieta wyskoczyła z wody!".into(), ACCENT),
         Event::Broached(_) => ("Rakieta wyszła z wody. Teraz zapłon!".into(), ACCENT),
         Event::Ignited(_) => ("Silnik pracuje. Dysza prostuje lot.".into(), ACCENT),
         Event::Ended(i, f) if !old => (why(t.flights.iter().rev().find(|q| q.tube == i).unwrap(), f), if f == Fate::Flew { GREEN } else { ACCENT }),
         _ if t.orders.blow => ("Sprężone powietrze wypycha wodę z balastu dołem.".into(), c),
         _ if t.venting => ("Powietrze ucieka górą, a woda wchodzi do balastu dołem.".into(), c),
+        _ if t.w > 0.15 => ("Okręt schodzi w dół.".into(), c),
+        _ if t.w < -0.15 => ("Okręt idzie w górę.".into(), c),
         _ if t.surfaced() => ("Okręt jest na powierzchni.".into(), c),
+        _ if t.v > 1.0 => ("Okręt płynie, a stery pilnują głębokości.".into(), c),
         _ => ("Okręt wisi w wodzie: waży tyle, ile woda, którą wypiera.".into(), c),
     }
 }
@@ -102,12 +190,15 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     let s = u.s;
     let q = plan(w, h, s, LEFT);
     let f = q.field;
-    v.run(dt, (f[3] / (f[2] - 66.0 * s)) as f64, a.live);
+    // Pod karta proba stoi, zeby nic nie uciekalo.
+    u.mute = v.card.is_some();
+    v.run(if u.mute { 0.0 } else { dt }, (f[3] / (f[2] - 66.0 * s)) as f64, a.live);
     v.field = f;
     v.at = f[0] + (f[2] - 66.0 * s) / 2.0 + (a.shape.nose() + a.shape.tail()) as f32 / 2.0 * (f[3] / v.high as f32);
     u.p.clip(Some(f));
     scene(a, &v, u, f);
-    scale(&v, u, f);
+    if v.chase.is_none() { scale(&v, u, f) } else { climb(&mut v, u, f, q.tall) }
+    if v.veil > 0.0 { u.p.rect(f[0], f[1], f[2], f[3], 0.0, alpha(NIGHT.back, v.veil.powf(0.7))) }
     u.p.clip(None);
     let r = [f[0] + 10.0 * s, f[1] + if q.tall { 46.0 } else { 10.0 } * s, 196.0 * s, 30.0 * s];
     if let Some(i) = u.choice(r, &["Schemat", "Realistyczny"], a.live.is_some() as usize) {
@@ -115,11 +206,24 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     }
     // Takze przy pierwszym wejsciu, zeby bylo wiadomo, skad schemat.
     if a.real && a.flat { a.real = false; a.say("Widok realistyczny potrzebuje WebGPU, a ta przeglądarka go nie włączyła.") }
+    orders::goals(&v, u, f);
     left(&mut v, u, q.left);
     right(&mut v, u, q.right);
+    if v.t.fixed && v.t.project != a.project { a.project = v.t.project.clone(); a.refresh() }
+    if let Some(r) = &v.run { if a.progress.note(r, &v.t) { a.earned = true } }
+    u.mute = false;
+    if let Some(card) = v.card.take() {
+        match orders::card(u, &v, &card, w, h) {
+            None => v.card = Some(card),
+            Some(Choice::Close) => {}
+            Some(Choice::Again) => v.word = "od nowa".into(),
+            Some(Choice::Next) => a.tab = crate::app::Tab::Orders,
+            Some(Choice::Fix(o)) => { a.tab = crate::app::Tab::Design; a.pick(o) }
+        }
+    }
     if u.i.key(Key::Space) && !v.paused { v.paused = true } else if u.i.key(Key::Space) { v.paused = false }
     if v.word == "projekt" { v.word.clear(); a.tab = crate::app::Tab::Design }
-    if v.word == "od nowa" { v = View::new(&a.project) }
+    if v.word == "od nowa" { v = View::new(&a.project, a.order) }
     a.trial = Some(v);
 }
 
@@ -145,6 +249,8 @@ fn scene(a: &App, v: &View, u: &mut Ui, f: R) {
     let eye = Eye { at: [f[0] + (f[2] - 66.0 * s) / 2.0 + mid * k, y(t.depth)], k, tilt: t.angle() as f32 };
     // Realistyczny okret i rakiety sa juz w obrazie swiata.
     if a.live.is_some() { return }
+    let rocket = &a.project.rocket;
+    for i in 0..t.tubes.len() { if let Some(z) = t.lift(i) { draw::rocket(u.p, &eye, rocket, t.sheet.tubes[i], z, s, hex(0xEAF1FF), draw::FIELD) } }
     draw::boat(u.p, &eye, &a.project, &a.sheet, &a.shape, (s * k / 9.0).clamp(0.5, 1.0), &Marks { chosen: None, hover: None, labels: false });
     for q in &t.flights {
         if matches!(q.phase, Phase::Done(Fate::Flew | Fate::Broke)) { continue }
@@ -157,6 +263,17 @@ fn scene(a: &App, v: &View, u: &mut Ui, f: R) {
         let pts: Vec<V2> = (0..=80).map(|i| { let x = i as f32 / 80.0 * f[2]; let m = (x / k) as f64 - v.cam[0]; [f[0] + x, sea + ((m / t.sea.wave.length() - t.time / t.sea.wave.period) * std::f64::consts::TAU).sin() as f32 * t.sea.wave.height as f32 / 2.0 * k] }).collect();
         u.p.path(&pts, 2.0 * s, hex(0x9BE3F0));
     }
+}
+
+/// Lot: wysokosc i predkosc zamiast skali glebokosci.
+fn climb(v: &mut View, u: &mut Ui, f: R, tall: bool) {
+    let Some(i) = v.chase else { return };
+    let (s, q) = (u.s, v.t.flights[i]);
+    let (wide, high) = (150.0 * s, 62.0 * s);
+    let r = [f[0] + f[2] - wide - 10.0 * s, f[1] + if tall { 86.0 } else { 10.0 } * s, wide, high];
+    u.p.rect(r[0], r[1], wide, high, 6.0 * s, alpha(NIGHT.back, 0.72));
+    for (k, (n, t)) in [("Wysokość", format!("{} m", num(q.y, 0))), ("Prędkość", format!("{} m/s", num(q.vy.hypot(q.vx), 0)))].into_iter().enumerate() { u.row(r[0] + 10.0 * s, r[1] + (24.0 + 24.0 * k as f32) * s, wide - 20.0 * s, n, &t, NIGHT.text) }
+    if u.button([r[0], r[1] + high + 8.0 * s, wide, 30.0 * s], "Wróć do okrętu", false) { v.left = Some(i) }
 }
 
 fn scale(v: &View, u: &mut Ui, f: R) {
@@ -172,6 +289,9 @@ fn scale(v: &View, u: &mut Ui, f: R) {
         d += unit;
     }
     for (d, c) in [(v.t.sheet.test, ACCENT), (v.t.sheet.crush, RED)] { if y(d) < f[1] + f[3] { u.p.rect(x + 58.0 * s, y(d) - 1.5 * s, 8.0 * s, 3.0 * s, 0.0, c); u.p.dash([f[0], y(d)], [x, y(d)], 1.0 * s, 12.0 * s, alpha(c, 0.35)) } }
+    // Znacznik pokrywy: od jej glebokosci zalezy strzal.
+    let m = y(v.t.hatch());
+    if m > f[1] && m < f[1] + f[3] { u.p.rect(x + 50.0 * s, m - 1.0 * s, 16.0 * s, 2.0 * s, 0.0, hex(0x9BE3F0)) }
     let q = y(v.t.depth).clamp(f[1] + 14.0 * s, f[1] + f[3] - 14.0 * s);
     u.p.rect(x - 14.0 * s, q - 12.0 * s, 62.0 * s, 24.0 * s, 4.0 * s, ACCENT);
     u.p.center(x + 17.0 * s, q + 5.0 * s, &format!("{} m", num(v.t.depth, 0)), 13.5 * s, Medium, INK);
@@ -185,6 +305,7 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
     let mut y = y0 + 32.0 * s;
     u.text(x, y, "Sterowanie", 13.5, Regular, u.l.sub);
     y += 30.0 * s;
+    if v.t.fixed { y = pool(v, u, x, y, w) } else {
     let deep = (v.t.sheet.crush * 1.15).min(v.t.sea.bottom);
     let t = if v.aim_depth <= 0.0 { "powierzchnia".to_string() } else { format!("{} m", num(v.aim_depth, 0)) };
     if let Some(k) = u.slider(200, x, y, w, "Głębokość", &t, (v.aim_depth / deep).sqrt() as f32) {
@@ -198,13 +319,21 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
     if let Some(k) = u.slider(201, x, y, w, "Prędkość", &format!("{} w.", num(v.t.orders.speed / KNOT, 0)), (v.t.orders.speed / most) as f32) { v.t.orders.speed = (k as f64 * most / KNOT).round() * KNOT }
     y += 40.0 * s;
     let r = [10.0 * s, y, 205.0 * s, 34.0 * s];
-    if v.aim_depth <= 0.0 { if u.button(r, "Zanurz na 25 m", false) { v.aim_depth = 25.0 + v.t.sheet.outer / 2.0 + v.t.sheet.hump } } else if u.button(r, "Wynurz się", false) { v.aim_depth = 0.0 }
+    if v.aim_depth <= 0.0 {
+        // Szybki przycisk prowadzi do celu z zadania.
+        let deep = v.run.as_ref().and_then(|r| r.order.goals.iter().find_map(|g| if let Need::Deep(m) = g.need { Some(m) } else { None }));
+        let (name, d) = deep.map_or(("Pokrywa na 25 m".to_string(), 25.0 + v.t.sheet.outer / 2.0 + v.t.sheet.hump), |m| (format!("Zejdź na {} m", num(m, 0)), m));
+        if u.button(r, &name, false) { v.aim_depth = d }
+    } else if u.button(r, "Wynurz się", false) { v.aim_depth = 0.0 }
+    y += 40.0 * s;
+    if v.dull() { if u.button([10.0 * s, y, 205.0 * s, 34.0 * s], "Przewiń do celu", false) || u.i.key(Key::F) { v.skip() } } else { u.p.frame(10.0 * s, y, 205.0 * s, 34.0 * s, 5.0 * s, 1.0 * s, alpha(u.l.edge, 0.4)); u.p.center(112.0 * s, y + 22.0 * s, "Przewiń do celu", 14.0 * s, Regular, alpha(u.l.sub, 0.5)) }
     y += 42.0 * s;
     let r = [10.0 * s, y, 205.0 * s, 42.0 * s];
     let over = u.over(r);
     if u.colored(r, if v.t.orders.blow { "Zatrzymaj szasowanie" } else { "Szasuj balast" }, true, RED, NIGHT.text) { v.t.orders.blow = !v.t.orders.blow; if v.t.orders.blow { v.aim_depth = 0.0 } }
     let _ = over;
     if v.t.orders.blow && v.t.surfaced() { v.t.orders.blow = false }
+    }
     y += 72.0 * s;
     u.text(x, y, "Rakiety", 13.5, Regular, u.l.sub);
     y += 12.0 * s;
@@ -212,43 +341,66 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
     let order = v.t.project.salvo.order.clone();
     let ready: Vec<usize> = order.iter().copied().filter(|i| v.t.tubes[*i] == TubeState::Ready && !v.t.queue.contains(i)).collect();
     if !ready.contains(&v.next) { if let Some(i) = ready.first() { v.next = *i } }
-    let (cw, ch) = (48.0 * s, 46.0 * s);
-    for i in 0..n {
-        let r = [10.0 * s + (i % 4) as f32 * (cw + 4.3 * s), y + (i / 4) as f32 * (ch + 5.0 * s), cw, ch];
-        let on = v.next == i && ready.contains(&i);
-        u.p.rect(r[0], r[1], cw, ch, 5.0 * s, if u.over(r) { u.l.edge } else { u.l.deep });
-        u.p.frame(r[0], r[1], cw, ch, 5.0 * s, 1.5 * s, if on { ACCENT } else { u.l.edge });
-        u.text(r[0] + 6.0 * s, r[1] + 16.0 * s, &(i + 1).to_string(), 12.5, Bold, u.l.text);
-        let c = match v.t.tubes[i] { TubeState::Ready if v.t.queue.contains(&i) => ACCENT, TubeState::Ready => u.l.text, TubeState::Busy { .. } => ACCENT, TubeState::Empty { .. } => u.l.edge };
-        let (cx, by) = (r[0] + cw * 0.64, r[1] + ch - 7.0 * s);
-        if let TubeState::Empty { water } = v.t.tubes[i] {
-            u.p.frame(cx - 5.0 * s, by - 28.0 * s, 10.0 * s, 28.0 * s, 2.0 * s, 1.2 * s, c);
-            let k = (water / (v.t.sheet.after + v.t.sheet.rocket.mass / 1e3).max(0.1)).clamp(0.0, 1.0) as f32;
-            u.p.rect(cx - 4.0 * s, by - 26.0 * s * k, 8.0 * s, 26.0 * s * k, 1.0, draw::WATER);
-        } else {
-            u.p.rect(cx - 5.0 * s, by - 20.0 * s, 10.0 * s, 20.0 * s, 1.0 * s, c);
-            u.p.tri([cx - 5.0 * s, by - 20.0 * s], [cx + 5.0 * s, by - 20.0 * s], [cx, by - 30.0 * s], 0.0, c);
-        }
-        if u.hit(r, &format!("Rura {}", i + 1)) && ready.contains(&i) { v.next = i }
-    }
-    y += n.div_ceil(4) as f32 * (ch + 5.0 * s) + 10.0 * s;
-    let warn = v.t.warning();
+    let lift = v.t.project.tubes().is_some_and(|q| q.2.launch == Launch::Lift);
+    // Rachunek powtarza caly strzal, wiec wystarczy kilka razy na sekunde.
+    if (v.t.time - v.warn.0).abs() > 0.3 { v.warn = (v.t.time, v.t.warning()) }
+    let warn = v.warn.1.clone();
     let r = [10.0 * s, y, 205.0 * s, 46.0 * s];
     let can = !ready.is_empty() && v.t.crushed.is_none();
     if can {
         let c = if warn.is_some() { hex(0xF08A3C) } else { ACCENT };
-        if u.colored(r, &format!("Odpal {}", v.next + 1), true, c, INK) || u.i.key(Key::Enter) { v.t.fire(v.next); v.rate = v.rate.min(5.0) }
+        if u.colored(r, &format!("Odpal {}", v.next + 1), true, c, INK) || !u.mute && u.i.key(Key::Enter) { v.t.fire(v.next); v.rate = if lift { 20.0 } else { v.rate.min(5.0) } }
         y += 56.0 * s;
         if ready.len() > 1 { if u.button([10.0 * s, y, 205.0 * s, 32.0 * s], "Cała salwa", false) { v.t.salvo() } y += 42.0 * s }
         if let Some(t) = warn { y = u.p.wrap(x, y + 12.0 * s, w, &t, 13.0 * s, hex(0xF5A868)); }
     } else {
-        u.p.wrap(x, y + 14.0 * s, w, if v.t.crushed.is_some() { "Okręt stracony." } else if v.t.queue.is_empty() { "Wszystkie wyrzutnie są puste." } else { "Salwa trwa." }, 13.5 * s, u.l.sub);
+        u.p.wrap(x, y + 14.0 * s, w, if v.t.crushed.is_some() { "Okręt stracony." } else if v.t.queue.is_empty() { if v.t.tubes.iter().any(|q| matches!(q, TubeState::Busy { .. })) { if lift { "Winda jedzie w górę." } else { "Wyrzutnia się otwiera." } } else { "Wszystkie wyrzutnie są puste." } } else { "Salwa trwa." }, 13.5 * s, u.l.sub);
         if !v.t.queue.is_empty() && u.button([10.0 * s, y + 30.0 * s, 205.0 * s, 32.0 * s], "Wstrzymaj salwę", false) { v.t.queue.clear() }
         y += 66.0 * s;
     }
+    y += 8.0 * s;
+    // Dlugi szereg rur dostaje mniejsze kafelki, po osiem.
+    let (row, small) = if n > 8 { (8, 0.48) } else { (4, 1.0) };
+    let (cw, ch) = (48.0 * s * small, 46.0 * s);
+    for i in 0..n {
+        let r = [10.0 * s + (i % row) as f32 * (cw + if n > 8 { 2.9 } else { 4.3 } * s), y + (i / row) as f32 * (ch + 5.0 * s), cw, ch];
+        let on = v.next == i && ready.contains(&i);
+        u.p.rect(r[0], r[1], cw, ch, 5.0 * s, if u.over(r) { u.l.edge } else { u.l.deep });
+        u.p.frame(r[0], r[1], cw, ch, 5.0 * s, 1.5 * s, if on { ACCENT } else { u.l.edge });
+        u.text(r[0] + 6.0 * s * small, r[1] + 13.0 * s, &(i + 1).to_string(), if n > 8 { 10.0 } else { 12.5 }, Bold, u.l.text);
+        let c = match v.t.tubes[i] { TubeState::Ready if v.t.queue.contains(&i) => ACCENT, TubeState::Ready => u.l.text, TubeState::Busy { .. } => ACCENT, TubeState::Empty { .. } => u.l.edge };
+        let (cx, by) = (r[0] + cw * if n > 8 { 0.5 } else { 0.64 }, r[1] + ch - 7.0 * s);
+        if let TubeState::Empty { water } = v.t.tubes[i] {
+            u.p.frame(cx - 5.0 * s, by - 24.0 * s, 10.0 * s, 24.0 * s, 2.0 * s, 1.2 * s, c);
+            let k = (water / (v.t.sheet.after + v.t.sheet.rocket.mass / 1e3).max(0.1)).clamp(0.0, 1.0) as f32;
+            u.p.rect(cx - 4.0 * s, by - 23.0 * s * k, 8.0 * s, 23.0 * s * k, 1.0, draw::WATER);
+        } else {
+            u.p.rect(cx - 5.0 * s, by - 17.0 * s, 10.0 * s, 17.0 * s, 1.0 * s, c);
+            u.p.tri([cx - 5.0 * s, by - 17.0 * s], [cx + 5.0 * s, by - 17.0 * s], [cx, by - 25.0 * s], 0.0, c);
+        }
+        if u.hit(r, &format!("Rura {}", i + 1)) && ready.contains(&i) { v.next = i }
+    }
+    y += n.div_ceil(row) as f32 * (ch + 5.0 * s) + 10.0 * s;
     u.pane_end(4, b, 60.0, y);
     if u.button([10.0 * s, h - 50.0 * s, 100.0 * s, 32.0 * s], "Od nowa", false) { v.word = "od nowa".into() }
     if u.button([115.0 * s, h - 50.0 * s, 100.0 * s, 32.0 * s], "Popraw", false) { v.word = "projekt".into() }
+}
+
+/// Basen prob: okret na uwiezi, wiec ustawia sie tylko glebokosc i cisnienie wyrzutu.
+fn pool(v: &mut View, u: &mut Ui, x: f32, mut y: f32, w: f32) -> f32 {
+    let s = u.s;
+    let add = v.t.sheet.outer / 2.0 + v.t.sheet.hump;
+    let calm = v.still();
+    let mut hatch = v.t.hatch().round();
+    if u.dial(202, [x, y, w], "Głębokość pokrywy", "m", &mut hatch, [10.0, 60.0], 1.0) && calm { v.t.submerge(hatch + add); v.aim_depth = hatch + add }
+    y += 44.0 * s;
+    let mut p = v.t.project.tubes().map_or(0.0, |q| q.2.pressure) / 1000.0;
+    if u.dial(203, [x, y, w], "Ciśnienie wyrzutu", "MPa", &mut p, [0.1, 0.9], 0.05) && calm {
+        if let Some((_, _, t)) = v.t.project.tubes_mut() { t.pressure = (p * 1000.0).round() }
+        v.t.sheet = v.t.project.sheet();
+    }
+    y = u.p.wrap(x, y + 48.0 * s, w, "Okręt stoi na uwięzi. Następna makieta ładuje się sama.", 13.0 * s, u.l.sub);
+    y - 48.0 * s
 }
 
 /// Czas: w pasku u gory, a na stojacym telefonie nad widokiem.

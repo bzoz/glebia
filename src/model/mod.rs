@@ -2,6 +2,8 @@
 //! Os x biegnie od srodka czesci walcowej ku dziobowi, z w gore od osi kadluba.
 
 pub mod boat;
+pub mod order;
+pub mod report;
 pub mod rocket;
 pub mod shot;
 pub mod trial;

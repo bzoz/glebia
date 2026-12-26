@@ -1,15 +1,15 @@
 //! Gra: ekrany i to, co je laczy.
 
-use crate::model::{boat::{Owner, Sheet}, *};
+use crate::model::{boat::{Owner, Sheet}, order::{self, Progress}, *};
 use crate::paint::{alpha, Frame, Paint, Press, Weight::*};
-use crate::screens::{design, rocket, trial};
+use crate::screens::{design, orders, rocket, trial};
 use crate::scene::Scene;
 use crate::shape::Shape;
 use crate::ui::*;
 use silnik::Setup;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab { Design, Rocket, Trial }
+pub enum Tab { Orders, Design, Rocket, Trial }
 
 /// Dokladnosci swiata od najlepszej, wszystkie na 240 x 135 m.
 const GRAINS: [Setup; 4] = [Setup::HIGH, Setup::MEDIUM, Setup::LOW, Setup { per_cell: 2, ..Setup::LOW }];
@@ -46,6 +46,10 @@ pub struct App {
     redo: Vec<Project>,
     pub design: design::State,
     pub trial: Option<trial::View>,
+    /// Ktore zamowienie gracz wykonuje, jego medale i czy trzeba je zapisac.
+    pub order: Option<usize>,
+    pub progress: Progress,
+    pub earned: bool,
     /// Krotki komunikat i ile jeszcze ma byc widoczny.
     pub toast: Option<(String, f32)>,
 }
@@ -57,9 +61,9 @@ impl App {
         let project = Project::under();
         let sheet = project.sheet();
         App {
-            paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: (0.0, 0), flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Design,
+            paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: (0.0, 0), flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Orders,
             shape: Shape::of(&project, &sheet), sheet, settled: project.clone(), project, undo: vec![], redo: vec![],
-            design: Default::default(), trial: None, toast: None,
+            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, toast: None,
         }
     }
     pub fn open(&mut self, p: Project) { self.undo.push(self.settled.clone()); self.project = p; self.settled = self.project.clone(); self.refresh(); self.design.chosen = None }
@@ -78,6 +82,18 @@ impl App {
         self.undo.clear();
         self.saved = Some(self.settled.clone());
     }
+    /// Medale do zapamietania, jezeli cos sie zmienilo.
+    pub fn store_progress(&mut self) -> Option<String> { std::mem::take(&mut self.earned).then(|| self.progress.text()) }
+    /// Zaczyna zamowienie albo wraca do swobodnej proby.
+    pub fn take(&mut self, i: Option<usize>) {
+        if self.order != i { self.order = i; self.trial = None }
+        if let Some(o) = i.map(|i| &order::ALL[i]) {
+            // Na uwiezi nie ma czego poprawiac w kadlubie, wiec gra zaczyna sie od razu.
+            self.go(if o.basin.is_some() { Tab::Trial } else { Tab::Design });
+            let (p, b) = (self.sheet.price.round(), o.budget);
+            if p > b { self.say(format!("Okręt kosztuje {} mln, a budżet to {} mln.", num(p, 0), num(b, 0))) }
+        }
+    }
     pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
     pub fn swap(&mut self, back: bool) {
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
@@ -90,13 +106,15 @@ impl App {
     /// Cala klatka: ruch, swiat i interfejs.
     pub fn draw(&mut self, press: &mut Press, input: &Input, w: u32, h: u32, dt: f32, out: &wgpu::TextureView) {
         self.flat = press.flat;
-        self.live = (self.real && !self.flat).then(|| GRAINS[self.grain]);
+        // Na stojacym ekranie okno swiata jest kwadratem z tej samej liczby oczek, zeby zmiescil sie dlugi okret.
+        let side = |q: Setup| if w < h { let k = q.size.w * 3 / 4; Setup { size: silnik::Size { w: k, h: k, ..q.size }, ..q } } else { q };
+        self.live = (self.real && !self.flat).then(|| side(GRAINS[self.grain]));
         let f = self.frame(input, w as f32, h as f32, dt);
         let mut under = false;
         if let (Tab::Trial, Some(setup), Some(v)) = (self.tab, self.live, &self.trial) {
             if self.scene.as_ref().is_some_and(|s| s.setup != setup) { self.scene = None }
             let scene = self.scene.get_or_insert_with(|| Scene::new(&press.device, &press.queue, setup));
-            scene.step(&v.t, &self.shape, v.spent, dt as f64);
+            scene.step(&v.t, &self.shape, v.chase, v.spent, dt as f64);
             scene.draw(&v.t, out, press.format, v.field, v.at, (v.cam[1], v.high));
             under = true;
             // Przez pierwsze klatki karta dopiero sie rozpedza.
@@ -113,9 +131,11 @@ impl App {
     pub fn command(&mut self, name: &str, rest: &str) {
         match name {
             "gotowiec" => self.open(match rest { "pierwszy" => Project::first(), "fala" => Project::under(), _ => Project::sixteen() }),
+            "zadanie" => self.take(rest.parse().ok()),
             "schemat" => self.real = false,
             "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
             "ziarno" => self.grain = rest.parse().unwrap(),
+            "cel" => self.trial.as_mut().expect("proba").aim_depth = rest.parse().unwrap(),
             "rejs" => self.trial.as_mut().expect("proba").t.orders.speed = rest.parse::<f64>().unwrap() * KNOT,
             "wybierz" => self.design.chosen = self.sheet.parts.iter().find(|p| p.name == rest).map(|p| p.owner),
             // Sama proba bez rysowania, tyle sekund.
@@ -136,9 +156,10 @@ impl App {
         paint.clear();
         let mut scroll = std::mem::take(&mut self.scroll);
         let mut held = self.held;
-        let l = if self.tab == Tab::Trial { NIGHT } else { SHEET };
-        let mut u = Ui { p: &mut paint, i: input, s, l, held: &mut held, busy: false, marks: vec![], scroll: &mut scroll, room: None, small };
+        let l = if matches!(self.tab, Tab::Trial | Tab::Orders) { NIGHT } else { SHEET };
+        let mut u = Ui { p: &mut paint, i: input, s, l, held: &mut held, busy: false, marks: vec![], scroll: &mut scroll, room: None, small, mute: false };
         match self.tab {
+            Tab::Orders => orders::show(self, &mut u, w, h),
             Tab::Design => design::show(self, &mut u, w, h),
             Tab::Rocket => rocket::show(self, &mut u, w, h),
             Tab::Trial => trial::show(self, &mut u, w, h, dt),
@@ -172,9 +193,10 @@ impl App {
         let tall = w < h * 0.9;
         let x = u.text(if tall { 14.0 } else { 24.0 } * s, 35.0 * s, "Głębia", 21.0, Bold, u.l.text);
         let name = self.project.name.clone();
+        let name = self.order.map_or(name.clone(), |i| { let o = &order::ALL[i]; format!("{} · {} z {} mln", o.name, num(self.sheet.price, 0), num(o.budget, 0)) });
         if !tall { u.text(x + 17.0 * s, 35.0 * s, &name, 16.0, Regular, u.l.sub); }
-        let tabs = [(Tab::Design, "Projekt"), (Tab::Rocket, "Rakieta"), (Tab::Trial, "Próba")];
-        let (tw, th) = (110.0 * s, 33.0 * s);
+        let tabs = [(Tab::Orders, "Zadania"), (Tab::Design, "Projekt"), (Tab::Rocket, "Rakieta"), (Tab::Trial, "Próba")];
+        let (tw, th) = (if tall { 96.0 } else { 110.0 } * s, 33.0 * s);
         let x0 = if tall { w - tw * tabs.len() as f32 - 12.0 * s } else { (w - tw * tabs.len() as f32) / 2.0 };
         u.p.rect(x0, 11.0 * s, tw * tabs.len() as f32, th, th / 2.0, u.l.deep);
         for (i, (t, n)) in tabs.into_iter().enumerate() {
@@ -191,7 +213,7 @@ impl App {
                 let why = self.sheet.notes.iter().find(|n| n.block).unwrap().text.clone();
                 return self.say(why);
             }
-            if self.trial.as_ref().is_none_or(|v| v.t.project != self.project) { self.trial = Some(trial::View::new(&self.project)) }
+            if self.trial.as_ref().is_none_or(|v| v.t.project != self.project) { self.trial = Some(trial::View::new(&self.project, self.order)) }
         }
         self.tab = t;
     }
