@@ -59,6 +59,13 @@ pub fn num(v: f64, places: usize) -> String {
     if v < 0.0 && !zero { format!("\u{2212}{out}") } else { out }
 }
 
+/// Liczba z rzeczownikiem: 1 strzal, 2 strzaly, 5 strzalow.
+pub fn plural(n: i64, one: &str, few: &str, many: &str) -> String {
+    let (t, h) = (n.abs() % 10, n.abs() % 100);
+    let w = if n.abs() == 1 { one } else if (2..=4).contains(&t) && !(12..=14).contains(&h) { few } else { many };
+    format!("{n} {w}")
+}
+
 pub struct Ui<'a> {
     pub p: &'a mut Paint,
     pub i: &'a Input,
