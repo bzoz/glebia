@@ -1,0 +1,168 @@
+// Wspolne dla schematu (paint.wgsl) i widoku realistycznego (real.wgsl): jeden prostokat na ksztalt,
+// ksztalt liczony w pikselu z odleglosci do krawedzi.
+struct Frame {
+    screen: vec2f,
+    org: vec2f,      // piksel, w ktorym lezy punkt (0,0) swiata
+    zoom: f32,       // pikseli na jednostke swiata (20 jednostek = 1 m)
+    time: f32,
+    p3: f32,
+    white: f32,      // mnoznik bieli papieru (HDR)
+    srgb: f32,       // 1: wyjscie koduje sRGB samo
+    p0: f32, p1: f32, p2: f32,
+};
+@group(0) @binding(0) var<uniform> fr: Frame;
+
+struct In {
+    @location(0) box_: vec4f,   // a, b
+    @location(1) geo: vec4f,    // rodzaj, promien/szerokosc, obrys, kreska
+    @location(2) col: vec4f,
+    @location(3) alt: vec4f,    // drugi kolor, uv albo trzeci punkt
+    @location(4) mat: vec4f,    // material, v1, v2, faza przeplywu
+};
+struct V {
+    @builtin(position) at: vec4f,
+    @location(0) p: vec2f,
+    @location(1) @interpolate(flat) box_: vec4f,
+    @location(2) @interpolate(flat) geo: vec4f,
+    @location(3) @interpolate(flat) col: vec4f,
+    @location(4) @interpolate(flat) alt: vec4f,
+    @location(5) @interpolate(flat) mat: vec4f,
+};
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32, q: In) -> V {
+    var lo = min(q.box_.xy, q.box_.zw);
+    var hi = max(q.box_.xy, q.box_.zw);
+    let k = u32(q.geo.x);
+    if (k == 1u) { lo -= q.geo.y; hi += q.geo.y; }
+    if (k == 3u) { lo = min(lo, q.alt.xy); hi = max(hi, q.alt.xy); lo -= q.geo.z; hi += q.geo.z; }
+    if (k == 8u) { let e = abs(q.geo.w) + q.geo.y * 0.5; lo = q.box_.xy - e; hi = q.box_.xy + e; }
+    if (k == 5u || k == 7u) { lo = q.box_.xy - q.geo.y; hi = q.box_.xy + q.geo.y; }
+    if (k == 10u) { lo = vec2f(q.box_.x, min(q.box_.y, q.box_.w)); hi = vec2f(q.box_.z, max(q.alt.x, q.alt.y)); }
+    lo -= 1.5; hi += 1.5;
+    let c = vec2f(f32(i & 1u), f32(i >> 1u));
+    var o: V;
+    o.p = mix(lo, hi, c);
+    let n = o.p / fr.screen * 2.0 - 1.0;
+    o.at = vec4f(n.x, -n.y, 0.0, 1.0);
+    o.box_ = q.box_; o.geo = q.geo; o.col = q.col; o.alt = q.alt; o.mat = q.mat;
+    return o;
+}
+
+fn lin(c: vec3f) -> vec3f {
+    let v = max(c, vec3f(0.0));
+    return select(pow((v + 0.055) / 1.055, vec3f(2.4)), v / 12.92, v < vec3f(0.04045));
+}
+fn hash(p: vec2f) -> f32 {
+    var q = fract(vec3f(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+fn noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2f(1.0, 0.0)), u.x), mix(hash(i + vec2f(0.0, 1.0)), hash(i + 1.0), u.x), u.y);
+}
+fn fbm(p: vec2f) -> f32 { return noise(p) * 0.55 + noise(p * 2.1 + 7.0) * 0.3 + noise(p * 4.3 + 3.0) * 0.15; }
+fn bayer(p: vec2f) -> f32 {
+    let q = vec2u(vec2i(p)) & vec2u(3u);
+    var m = array<f32, 16>(0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+    return (m[q.y * 4u + q.x] + 0.5) / 16.0;
+}
+fn bands(v: f32, n: f32, p: vec2f) -> f32 { return floor(clamp(v, 0.0, 0.999) * n + (bayer(p) - 0.5) * 0.5 + 0.25) / max(n - 1.0, 1.0); }
+
+fn sd_box(p: vec2f, a: vec2f, b: vec2f, r: f32) -> f32 {
+    let c = (a + b) * 0.5;
+    let q = abs(p - c) - (b - a) * 0.5 + r;
+    return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+fn cross2(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }
+fn sd_tri(p: vec2f, a: vec2f, b: vec2f, c: vec2f) -> f32 {
+    let e0 = b - a; let e1 = c - b; let e2 = a - c;
+    let v0 = p - a; let v1 = p - b; let v2 = p - c;
+    let q0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+    let q1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+    let q2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+    let s = sign(cross2(e0, e2));
+    let d = min(min(vec2f(dot(q0, q0), s * cross2(v0, e0)), vec2f(dot(q1, q1), s * cross2(v1, e1))), vec2f(dot(q2, q2), s * cross2(v2, e2)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
+// Barwa wody i pary. t: 0 zimna, 1 goraca.
+fn heat(t: f32) -> vec3f {
+    let k = clamp(t, 0.0, 1.0) * 2.0;
+    return mix(mix(vec3f(0.118, 0.482, 0.878), vec3f(0.604, 0.357, 0.816), min(k, 1.0)), vec3f(1.0, 0.478, 0.235), max(k - 1.0, 0.0));
+}
+
+// Miejsce w rurze: x wzdluz osi liczone od poczatku odcinka, y w poprzek (piksele). Kolanko (rodzaj 8) to cwiartka
+// pierscienia: srodek, kierunek wejscia i promien osi ze znakiem skretu, wiec wzor idzie przez nie bez zerwania.
+fn along(i: V) -> vec2f {
+    let a = i.box_.xy;
+    if (u32(i.geo.x) == 8u) {
+        let d = i.box_.zw;
+        let turn = sign(i.geo.w);
+        let from_ = vec2f(d.y, -d.x) * turn;
+        let v = i.p - a;
+        return vec2f(atan2(dot(v, d), dot(v, from_)) * abs(i.geo.w), (abs(i.geo.w) - length(v)) * turn);
+    }
+    let v = i.box_.zw - a;
+    let u = v / max(length(v), 1.0e-3);
+    return vec2f(dot(i.p - a, u), cross2(u, i.p - a));
+}
+
+// Odleglosc od krawedzi ksztaltu, ujemna w srodku. `wave` faluje lustro wody.
+fn dist_to(i: V, wave: f32) -> f32 {
+    let k = u32(i.geo.x);
+    let a = i.box_.xy;
+    let b = i.box_.zw;
+    let r = i.geo.y;
+    var d = 0.0;
+    if (k == 0u) {
+        d = sd_box(i.p, a, b, min(r, min(b.x - a.x, b.y - a.y) * 0.5));
+        // Lustro wody: wszystko nad geo.w jest wyciete.
+        if (i.geo.w > 0.0) { d = max(d, i.geo.w + wave - i.p.y); }
+    }
+    if (k == 1u) {
+        let v = b - a;
+        let len = max(length(v), 1.0e-3);
+        let u = v / len;
+        let q = i.p - a;
+        let x = dot(q, u);
+        let y = abs(cross2(u, q));
+        d = max(y - r * 0.5, abs(x - len * 0.5) - len * 0.5);
+        if (i.geo.w > 0.0) { d = max(d, abs(fract(x / i.geo.w) - 0.5) * i.geo.w - i.geo.w * 0.28); }
+    }
+    if (k == 3u) { d = sd_tri(i.p, a, b, i.alt.xy); }
+    if (k == 4u) {
+        // Turbina: trapez, z lewej wysokosc r (ulamek), z prawej pelna.
+        var u = clamp((i.p.x - a.x) / (b.x - a.x), 0.0, 1.0);
+        if (i.alt.z > 0.5) { u = 1.0 - u; }
+        let half = (b.y - a.y) * 0.5 * mix(r, 1.0, u);
+        let slope = (b.y - a.y) * 0.5 * (1.0 - r) / (b.x - a.x);
+        d = max((abs(i.p.y - (a.y + b.y) * 0.5) - half) / sqrt(1.0 + slope * slope), max(a.x - i.p.x, i.p.x - b.x));
+    }
+    if (k == 6u) {
+        // Chlodnia: hiperboloida.
+        let v = clamp((i.p.y - a.y) / (b.y - a.y), 0.0, 1.0);
+        let z = (v - 0.32) / 0.68;
+        let half = (b.x - a.x) * 0.5 * (0.62 + 0.38 * z * z);
+        d = max((abs(i.p.x - (a.x + b.x) * 0.5) - half) * 0.95, max(a.y - i.p.y, i.p.y - b.y));
+    }
+    if (k == 7u) { d = length(i.p - a) - r; }
+    if (k == 8u) {
+        let q = along(i);
+        let end = abs(i.geo.w) * 1.5707963;
+        d = max(abs(q.y) - r * 0.5, max(-q.x, q.x - end));
+    }
+    if (k == 10u) {
+        // Kolumna wielokata: gora od a.y do b.y, dol od alt.x do alt.y. Boki pionowe bez wygladzania.
+        if (i.p.x < a.x || i.p.x >= b.x) { return 9.0; }
+        let u = (i.p.x - a.x) / max(b.x - a.x, 1.0e-3);
+        let st = (b.y - a.y) / max(b.x - a.x, 1.0e-3);
+        let sb = (i.alt.y - i.alt.x) / max(b.x - a.x, 1.0e-3);
+        d = max((mix(a.y, b.y, u) - i.p.y) / sqrt(1.0 + st * st), (i.p.y - mix(i.alt.x, i.alt.y, u)) / sqrt(1.0 + sb * sb));
+    }
+    return d;
+}
+
