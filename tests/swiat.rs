@@ -5,11 +5,14 @@ use std::time::Instant;
 #[test]
 fn klatka_swiata_jest_szybka() {
     let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: glebia::paint::backends(), ..Default::default() });
-    let ad = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).expect("karta");
+    // GLEBIA_KARTA=amd mierzy na innej karcie, bo przegladarka czesto bierze uklad zintegrowany.
+    let want = std::env::var("GLEBIA_KARTA").unwrap_or_default().to_lowercase();
+    let named = || inst.enumerate_adapters(glebia::paint::backends()).into_iter().find(|a| a.get_info().name.to_lowercase().contains(&want));
+    let ad = if want.is_empty() { pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })) } else { named() }.expect("karta");
     println!("{:?}", ad.get_info());
-    let (d, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_limits: wgpu::Limits::default(), ..Default::default() }, None)).expect("urzadzenie");
+    let (d, q) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { required_limits: wgpu::Limits::default(), required_features: ad.features() & wgpu::Features::TIMESTAMP_QUERY, ..Default::default() }, None)).expect("urzadzenie");
     let p = Project::under();
-    for setup in [silnik::Setup::HIGH, silnik::Setup::LOW, silnik::Setup { per_cell: 2, ..silnik::Setup::LOW }] {
+    for setup in [silnik::Setup::HIGH, silnik::Setup::MEDIUM, silnik::Setup::LOW, silnik::Setup { per_cell: 2, ..silnik::Setup::LOW }] {
         let size = setup.size;
         let mut t = Trial::new(&p, Sea::default());
         t.submerge(30.0);

@@ -16,8 +16,8 @@ const PLACES: [[f32; 2]; 4] = [[0.25, 0.25], [0.75, 0.75], [0.75, 0.25], [0.25, 
 const SOURCES: usize = 64;
 const PROBES: usize = 64;
 const SPAWNS: usize = 80;
-/// Krokow gradientow sprzezonych na podkrok.
-const ITERS: usize = 6;
+/// Krokow gradientow sprzezonych na podkrok. Testy kadluba i morza wychodza tak samo dla 3, 4 i 6.
+const ITERS: usize = 4;
 const MARKS: u32 = 96;
 /// Najwiecej oczek, ktore kadlub zostawia za soba w jednej klatce.
 const SPOTS: usize = 8192;
