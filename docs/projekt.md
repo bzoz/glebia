@@ -621,6 +621,9 @@ Krótkie, osobne od zadań i zawsze dostępne nad ich listą (`src/screens/lesso
 | Zanurz się i wróć | głębokość, przewijanie, wskaźniki z rachunkiem, start z windy |
 | Wzmocnij kadłub | części okrętu, poszycie, równoważenie ołowiem, próba głębokości |
 | Strzał spod wody | głębokość pokrywy, zapas powietrza, wyrzut i zapłon nad falą |
+| Rakieta na dwa człony | zasięg, drugi człon, długość rakiety, siła wyrzutu |
+| Płyń po cichu | kawitacja, głębokość i prędkość a hałas |
+| Osiem strzałów z rzędu | odstęp salwy, zapowiedź, prędkość a trzymanie głębokości |
 
 ---
 

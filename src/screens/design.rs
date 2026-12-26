@@ -379,6 +379,12 @@ fn params(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32) -> f32 {
                     u.row(x, y, wide, "Moc na wale", &format!("{} MW", num(a.sheet.power, 1)), u.l.text);
                     y += 26.0 * s;
                     hint!("Lekka jest tania, ale słychać ją dwa razy dalej.");
+                    y += 12.0 * s;
+                    u.text(x, y, "Śruba", 13.5, Regular, u.l.sub);
+                    let screw = &mut a.project.boat.propeller;
+                    if let Some(i) = u.choice([x, y + 10.0 * s, wide, 30.0 * s], &["4 pióra", "7 piór"], *screw as usize) { *screw = [Propeller::Plain, Propeller::Skewed][i]; hit = true }
+                    y += 60.0 * s;
+                    hint!("Siedem wygiętych piór może kręcić się szybciej, zanim woda za śrubą zacznie wrzeć i hałasować. Taka śruba jest droższa i o 10 t cięższa.");
                 }
                 SectionKind::Crew => {
                     dial!(11, "Dodatkowe miejsce", "m", &mut slack, [0.0, 15.0], 0.5);

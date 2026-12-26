@@ -36,17 +36,20 @@ fn lessons(a: &mut App, u: &mut Ui, x: f32, y: f32, wide: f32) -> f32 {
     let s = u.s;
     let (tx, bw) = (x + 18.0 * s, 104.0 * s);
     let inner = wide - 36.0 * s - bw - 14.0 * s - 24.0 * s;
-    let rows: Vec<f32> = lesson::ALL.iter().map(|l| (30.0 + 18.0 * u.p.lines(l.brief, 13.0 * s, inner) as f32 + 12.0) * s).collect();
-    let high = 48.0 * s + rows.iter().sum::<f32>();
     let next = a.learned.iter().position(|q| !q);
+    // Opis ma tylko nastepny samouczek, zeby lista nie spychala zadan w dol.
+    let rows: Vec<f32> = lesson::ALL.iter().enumerate().map(|(i, l)| if next == Some(i) { (30.0 + 18.0 * u.p.lines(l.brief, 13.0 * s, inner) as f32 + 12.0) * s } else { 42.0 * s }).collect();
+    let high = 58.0 * s + rows.iter().sum::<f32>();
     u.p.rect(x, y, wide, high, 10.0 * s, u.l.back);
     u.p.frame(x, y, wide, high, 10.0 * s, 1.0 * s, u.l.edge);
     u.text(tx, y + 31.0 * s, "Samouczki", 18.0, Bold, u.l.text);
     let mut q = y + 48.0 * s;
     for (i, l) in lesson::ALL.iter().enumerate() {
-        tick(u, tx + 7.0 * s, q + 13.0 * s, 7.0 * s, &if a.learned[i] { State::Done } else { State::Todo });
-        u.text(tx + 24.0 * s, q + 18.0 * s, l.name, 15.0, Medium, u.l.text);
-        u.p.wrap(tx + 24.0 * s, q + 37.0 * s, inner, l.brief, 13.0 * s, u.l.sub);
+        // Sama nazwa stoi na wysokosci srodka przycisku.
+        let low = if next == Some(i) { 0.0 } else { 9.0 * s };
+        tick(u, tx + 7.0 * s, q + low + 13.0 * s, 7.0 * s, &if a.learned[i] { State::Done } else { State::Todo });
+        u.text(tx + 24.0 * s, q + low + 18.0 * s, l.name, 15.0, Medium, u.l.text);
+        if next == Some(i) { u.p.wrap(tx + 24.0 * s, q + 37.0 * s, inner, l.brief, 13.0 * s, u.l.sub); }
         let r = [x + wide - 18.0 * s - bw, q + 6.0 * s, bw, 32.0 * s];
         if u.colored(r, if a.learned[i] { "Powtórz" } else { "Zacznij" }, next == Some(i), ACCENT, INK) { lesson::start(a, i) }
         q += rows[i];

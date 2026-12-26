@@ -2,7 +2,7 @@
 //! gdy gracz to zrobi. Projekt gracza czeka z boku i wraca po ostatnim kroku.
 
 use crate::app::{App, Tab};
-use crate::model::{boat::Owner, shot::Wave, trial::*, *};
+use crate::model::{boat::Owner, order, shot::Wave, trial::*, *};
 use crate::paint::{alpha, Weight::*};
 use crate::ui::*;
 
@@ -33,9 +33,26 @@ fn asked(a: &App, row: usize) -> bool { a.trial.as_ref().is_some_and(|v| v.asked
 fn fired(a: &App) -> bool { trial(a, |t| t.tubes.iter().any(|q| *q != TubeState::Ready)) }
 fn flew(a: &App) -> bool { trial(a, |t| t.events.iter().any(|e| matches!(e.1, Event::Ended(_, Fate::Flew)))) }
 fn arrived(a: &App) -> bool { a.trial.as_ref().is_some_and(|v| v.aim_depth > 0.0 && v.there()) }
+fn slow(a: &App, low: f64, high: f64) -> bool { a.held.is_none() && trial(a, |t| (low - 0.1..=high + 0.1).contains(&(t.orders.speed / KNOT)) && (t.v - t.orders.speed).abs() < 0.5 * KNOT) }
+/// Cala salwa jest juz w powietrzu.
+fn empty(a: &App) -> bool { trial(a, |t| t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. })) && t.flights.iter().all(|f| matches!(f.phase, Phase::Done(_)))) }
+
+/// Okret z „Ciszy w ciesninie”, ale ze zwykla sruba: na 30 m kawituje od 10 wezlow.
+fn loud() -> Project {
+    let mut p = order::ALL.iter().find(|o| o.id == "cisza").unwrap().starter();
+    p.boat.propeller = Propeller::Plain;
+    let _ = p.balance();
+    p
+}
+/// Okret z „Osmiu w rzedzie” ze zbyt krotkim odstepem salwy.
+fn hasty() -> Project {
+    let mut p = order::ALL.iter().find(|o| o.id == "osiem").unwrap().starter();
+    p.salvo.gap = 5.0;
+    p
+}
 fn level(a: &App) -> bool { (a.sheet.mass - a.sheet.lift).abs() < 2.0 && a.sheet.trim.to_degrees().abs() < 1.0 }
 
-pub const ALL: [Lesson; 3] = [
+pub const ALL: [Lesson; 6] = [
     Lesson {
         id: "zanurzenie",
         name: "Zanurz się i wróć",
@@ -83,6 +100,52 @@ pub const ALL: [Lesson; 3] = [
             Step { tab: Tab::Trial, show: &["Odpal"], done: Some(fired), text: "Okręt stoi, więc prąd wody nie przewróci rakiety. Stuknij Odpal. Gdy coś grozi, przycisk robi się pomarańczowy." },
             Step { tab: Tab::Trial, show: &[], done: Some(flew), text: "Najpierw otwiera się pokrywa. Potem powietrze wypycha rakietę, a nad wodą rusza silnik." },
             Step { tab: Tab::Trial, show: &[], done: None, text: "Udało się. Pusta rura napełniła się wodą i zbiornik kompensacyjny wyrównał ciężar. Czas na prawdziwe zadania." },
+        ],
+    },
+    Lesson {
+        id: "rakieta",
+        name: "Rakieta na dwa człony",
+        brief: "Zakładka Rakieta: zasięg, człony, długość i siła wyrzutu.",
+        start: Project::under,
+        steps: &[
+            Step { tab: Tab::Rocket, show: &[], done: None, text: "To rakieta Twojego okrętu. Najważniejsza liczba jest po prawej: Zasięg, teraz 1374 km." },
+            Step { tab: Tab::Rocket, show: &["2 człony"], done: Some(|a| a.project.rocket.stages.len() == 2), text: "Wybierz 2 człony i patrz na Zasięg. Pusty człon odpada, więc drugi silnik nie musi go już rozpędzać." },
+            Step { tab: Tab::Rocket, show: &["Długość paliwa"], done: Some(|a| a.held.is_none() && (3.0..=4.5).contains(&a.project.rocket.stages[0].length)), text: "Rakieta urosła do 10,9 m i mocno wystaje z kadłuba. Skróć paliwo pierwszego członu do około 4 m." },
+            Step { tab: Tab::Rocket, show: &["Nadciśnienie wyrzutu"], done: Some(|a| a.held.is_none() && a.project.tubes().is_some_and(|t| t.2.pressure > 775.0)), text: "Teraz wyrzut. Ustaw Nadciśnienie wyrzutu na co najmniej 0,8 MPa, a rakieta wyskoczy szybciej. Kosztuje to więcej powietrza." },
+            Step { tab: Tab::Rocket, show: &[], done: None, text: "Zasięg nadal jest dużo większy niż na początku. Cięższa rakieta zmienia równowagę okrętu, więc po takich zmianach zajrzyj do zakładki Projekt." },
+        ],
+    },
+    Lesson {
+        id: "cisza",
+        name: "Płyń po cichu",
+        brief: "Hałas śruby: skąd się bierze i jak pomagają głębokość i wolniejszy rejs.",
+        start: loud,
+        steps: &[
+            Step { tab: Tab::Trial, show: &["Głębokość"], done: Some(|a| aimed(a, 25.0, 38.0)), text: "Okręt podwodny broni się ciszą. Zejdź na około 30 m." },
+            Step { tab: Tab::Trial, show: &["Przewiń do celu", "Głębokość"], done: Some(arrived), text: "Przewiń do celu." },
+            Step { tab: Tab::Trial, show: &["Prędkość"], done: Some(|a| slow(a, 11.0, 14.0)), text: "Ustaw Prędkość na 12 węzłów i poczekaj, aż okręt się rozpędzi. To trwa około minuty, więc możesz przyspieszyć czas." },
+            Step { tab: Tab::Trial, show: &["Słychać z"], done: Some(|a| asked(a, 5)), text: "Słychać Cię teraz z ponad 7 km! Stuknij Słychać z, żeby zobaczyć, co tak hałasuje." },
+            Step { tab: Tab::Trial, show: &["Skąd ta liczba?"], done: None, text: "To kawitacja: śruba kręci się tak szybko, że woda za nią wrze, a pękające bąble hałasują." },
+            Step { tab: Tab::Trial, show: &["Głębokość"], done: Some(|a| aimed(a, 90.0, 125.0)), text: "Głębiej woda mocniej ściska bąble i nie daje im powstać. Zejdź na około 100 m." },
+            Step { tab: Tab::Trial, show: &["Przewiń do celu", "Głębokość"], done: Some(arrived), text: "Przewiń do celu i patrz na Słychać z." },
+            Step { tab: Tab::Trial, show: &["Prędkość"], done: Some(|a| slow(a, 4.0, 8.0)), text: "Kawitacja ucichła, ale słychać jeszcze maszynownię i opływ kadłuba. Zwolnij do 8 węzłów." },
+            Step { tab: Tab::Trial, show: &["Słychać z"], done: None, text: "Teraz słychać Cię z niecałych 500 m. Jeśli musisz płynąć szybko i płytko, wybierz w Projekcie cichą maszynownię i śrubę z siedmioma piórami." },
+        ],
+    },
+    Lesson {
+        id: "salwa",
+        name: "Osiem strzałów z rzędu",
+        brief: "Salwa: odstęp między strzałami i prędkość, które utrzymają okręt na głębokości.",
+        start: hasty,
+        steps: &[
+            Step { tab: Tab::Trial, show: &["Pokrywa na 25 m"], done: Some(|a| aimed(a, 22.0, 45.0)), text: "Ten okręt ma osiem rakiet. Najpierw zejdź pod wodę: stuknij Pokrywa na 25 m." },
+            Step { tab: Tab::Trial, show: &["Przewiń do celu"], done: Some(arrived), text: "Przewiń do celu." },
+            Step { tab: Tab::Trial, show: &["Odstęp"], done: None, text: "Po strzale do rury wlewa się woda i okręt robi się cięższy. Pod suwakiem Odstęp gra liczy salwę naprzód: co 5 s okręt opadnie o prawie 60 m." },
+            Step { tab: Tab::Trial, show: &["Odstęp"], done: Some(|a| a.held.is_none() && trial(a, |t| (30.0..=45.0).contains(&t.project.salvo.gap))), text: "Między strzałami pompy wyrzucają tę wodę za burtę. Daj im czas: ustaw Odstęp na 30 s." },
+            Step { tab: Tab::Trial, show: &["Prędkość"], done: Some(|a| slow(a, 4.0, 8.0)), text: "Lepiej, ale nadal za głęboko. Ustaw Prędkość na 5 węzłów: gdy okręt płynie, stery pomagają trzymać głębokość." },
+            Step { tab: Tab::Trial, show: &["Cała salwa"], done: Some(|a| trial(a, |t| !t.queue.is_empty()) || fired(a)), text: "Teraz okręt opadnie najwyżej o metr czy dwa. Stuknij Cała salwa." },
+            Step { tab: Tab::Trial, show: &["20×"], done: Some(empty), text: "Salwa trwa prawie 4 minuty. Patrz, jak rury po kolei napełniają się wodą. Możesz przyspieszyć czas." },
+            Step { tab: Tab::Trial, show: &[], done: None, text: "Osiem rakiet w powietrzu, a okręt został na miejscu. Umiesz już wszystko, czego trzeba do największych zadań." },
         ],
     },
 ];
@@ -183,5 +246,7 @@ fn point(u: &mut Ui, m: R, room: Option<R>, time: f32) {
         u.p.tri([x - 10.0 * s, y - 5.0 * s * d], [x + 10.0 * s, y - 5.0 * s * d], [x, y + 9.0 * s * d], 0.0, ACCENT);
         return;
     }
+    // Uchwyt suwaka jest niski i szeroki: ramka obejmuje tez jego podpis.
+    let m = if m[3] < 21.0 * s && m[2] > 100.0 * s { [m[0], m[1] - 21.0 * s, m[2], m[3] + 21.0 * s] } else { m };
     for (e, c) in [(4.0 + 4.0 * k, 0.35), (3.0, 1.0)] { let e = e * s; u.p.frame(m[0] - e, m[1] - e, m[2] + 2.0 * e, m[3] + 2.0 * e, 9.0 * s, 2.5 * s, alpha(ACCENT, c)) }
 }
