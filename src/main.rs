@@ -117,7 +117,12 @@ impl Shell {
             s.surface.configure(&s.press.device, &s.config);
             self.last = Instant::now();
             #[cfg(target_arch = "wasm32")]
-            page::gotowe();
+            {
+                // W przegladarce zaczynamy od sredniej dokladnosci, a na telefonie od najmniejszej.
+                let k = s.window.scale_factor();
+                self.app.grain = if (size.width.min(size.height) as f64) < 640.0 * k { 2 } else { 1 };
+                page::gotowe();
+            }
         }
         let Some(s) = &mut self.s else { return };
         self.app.dpi = s.window.scale_factor() as f32;

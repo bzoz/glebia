@@ -1,0 +1,305 @@
+//! Swiat z czastek pod proba: maska okretu i rakiet, zrodla gazu i wody, okno jadace za okretem.
+//! Czastki tylko pokazuja to, co policzyl model; niczego w nim nie zmieniaja.
+
+use crate::art::{Artist, Missile, Mood, Pose};
+use crate::draw::Eye;
+use crate::model::{trial::*, *};
+use crate::shape::{Shape, WALL};
+use silnik::{Blast, Burst, Light, Matter, Mote, Size, Solid, Source, View, World};
+
+/// Ile metrow powietrza widac nad morzem, gdy okret jest plytko, i ile wody najmniej pod oknem nad okretem.
+const SKY: f64 = 62.0;
+const OVER: f64 = 82.0;
+
+pub struct Scene {
+    world: World,
+    artist: Artist,
+    /// Kazda pokrywa otwiera sie i zamyka plynnie.
+    lids: Vec<f32>,
+    size: Size,
+    solids: Vec<Solid>,
+    /// Okno w oczkach: lewy gorny rog w ukladzie swiata (x w prawo, y w dol od lustra).
+    corner: [i64; 2],
+    /// Poprzednie polozenie okretu i rakiet, z ktorego wynika predkosc scian.
+    last: Option<([f64; 2], f64)>,
+    rockets: Vec<[f64; 2]>,
+    seen: usize,
+    wet: Vec<f64>,
+    spin: f32,
+}
+
+/// Od ktorej glebokosci zaczyna sie okno swiata.
+fn roof(depth: f64) -> f64 { (-SKY).max(depth - OVER) }
+
+/// Kamera miesci sie w oknie: srodek pionu, wysokosc.
+pub fn frame(size: Size, depth: f64, mid: f64, high: f64, aspect: f64) -> (f64, f64) {
+    let (w, h) = ((size.w as f32 * size.cell) as f64, (size.h as f32 * size.cell) as f64);
+    let high = high.min(h - 1.0).min((w - 8.0) / aspect);
+    let top = roof(depth) + 0.5;
+    (mid.clamp(top + high / 2.0, (top + h - 1.0 - high / 2.0).max(top + high / 2.0)), high)
+}
+
+impl Scene {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, size: Size) -> Scene {
+        let n = (size.w * size.h) as usize;
+        let artist = Artist::new(device, queue, size.w * 2, size.h * 2);
+        Scene { world: World::new(device, queue, size), artist, lids: vec![], size, solids: vec![Solid::default(); n], corner: [0; 2], last: None, rockets: vec![], seen: 0, wet: vec![], spin: 0.0 }
+    }
+    pub fn size(&self) -> Size { self.size }
+    pub fn stats(&self) -> silnik::Stats { self.world.stats() }
+
+    /// Okret w metrach okna.
+    fn eye(&self, t: &Trial) -> Eye {
+        let c = self.size.cell as f64;
+        Eye { at: [(-t.x - self.corner[0] as f64 * c) as f32, (t.depth - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: t.angle() as f32 }
+    }
+    fn missile(&self, f: &Flight) -> Eye {
+        let c = self.size.cell as f64;
+        Eye { at: [(-f.x - self.corner[0] as f64 * c) as f32, (-f.y - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: -f.tilt as f32 }
+    }
+
+    /// Jedna klatka: `dt` to czas proby, ktory wlasnie minal.
+    pub fn step(&mut self, t: &Trial, shape: &Shape, dt: f64, real: f64) {
+        let c = self.size.cell as f64;
+        let (w, h) = (self.size.w as i64, self.size.h as i64);
+        let mid = (shape.nose() + shape.tail()) / 2.0;
+        // Okno stoi, dopoki okret nie odjedzie o cale oczko.
+        let want = [((-t.x - mid) / c).round() as i64 - w / 2, (roof(t.depth) / c).round() as i64];
+        let fresh = self.last.is_none() || t.events.len() < self.seen || (0..2).any(|i| (want[i] - self.corner[i]).abs() > 24) || self.wet.len() != t.holds.len();
+        let by = [want[0] - self.corner[0], want[1] - self.corner[1]];
+        self.corner = want;
+        self.world.set_sea(silnik::Sea { level: (-want[1] as f64 * c) as f32, waves: t.sea.wave.height as f32, wind: 4.0, night: 0.6 });
+
+        // Swiat nie przyspiesza razem z czasem proby, wiec sciany moga sie poruszac szybciej niz naprawde.
+        let step = dt.min(real);
+        let at = [-t.x, t.depth];
+        let v = match self.last { Some((p, _)) if !fresh && step > 0.0 => [0, 1].map(|i| ((at[i] - p[i]) / step).clamp(-12.0, 12.0) as f32), _ => [0.0; 2] };
+        let turn = match self.last { Some((_, a)) if !fresh && step > 0.0 => ((t.angle() - a) / step).clamp(-0.5, 0.5) as f32, _ => 0.0 };
+        self.last = Some((at, t.angle()));
+        if fresh || step > 0.0 { self.mask(t, shape, v, turn, step) }
+        if fresh {
+            self.world.reset(None);
+            self.seen = t.events.len();
+            self.wet = t.holds.iter().map(|q| q.water).collect();
+        } else if by != [0, 0] { self.world.shift([by[0] as i32, by[1] as i32]) }
+        let _ = h;
+        self.paint(t, shape, step);
+        if step <= 0.0 { return }
+        self.events(t, shape);
+        self.sources(t, shape, dt, step);
+        self.world.step(step as f32);
+    }
+
+    fn mask(&mut self, t: &Trial, q: &Shape, v: [f32; 2], turn: f32, step: f64) {
+        let (w, h, c) = (self.size.w as i32, self.size.h as i32, self.size.cell);
+        self.solids.fill(Solid::default());
+        let wall = WALL.max(2.0 * c as f64);
+        let e = self.eye(t);
+        // Rogi okretu wyznaczaja prostokat, ktory trzeba przejrzec.
+        let (hi, lo) = (q.ro + q.sail_high.max(q.hump).max(q.ro * 0.3) + 1.0, -q.ro * 1.3 - 1.0);
+        let corners = [[q.nose(), hi], [q.nose(), lo], [q.tail() - 1.0, hi], [q.tail() - 1.0, lo]].map(|p| e.to(p[0], p[1]));
+        let span = |i: usize, top: i32| {
+            let (a, b) = corners.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p[i]), a.1.max(p[i])));
+            ((a / c).floor().max(0.0) as i32, ((b / c).ceil() as i32).clamp(0, top))
+        };
+        let ((x0, x1), (y0, y1)) = (span(0, w), span(1, h));
+        let deck = q.ro + q.hump;
+        let (tw, tl) = (t.sheet.tube[0], t.sheet.tube[1]);
+        let mouth = |i: usize| match t.tubes[i] { TubeState::Ready => false, TubeState::Busy { left, .. } => left < 3.0, TubeState::Empty { .. } => true };
+        let sail = q.sail_outline();
+        let sail_x = sail.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
+        let hurt = t.crushed;
+        let kind = |x: f64, z: f64| -> i16 {
+            for (i, at) in t.sheet.tubes.iter().enumerate() {
+                let d = (x - at).abs();
+                if d < tw / 2.0 + wall && z < deck && z > deck - tl - wall {
+                    if d >= tw / 2.0 || z < deck - tl { return silnik::STEEL }
+                    if mouth(i) {
+                        // Rakieta czeka w otwartej rurze.
+                        if matches!(t.tubes[i], TubeState::Busy { .. }) && z < deck - 1.0 { return silnik::ROCKET }
+                        return silnik::OPEN;
+                    }
+                    return if z > deck - wall { silnik::STEEL } else { silnik::INTERIOR };
+                }
+            }
+            if q.inside(x, z) {
+                let s = q.strong(x);
+                if z.abs() < s {
+                    let edge = (s - z.abs()).min(q.half + q.r * 0.5 - x.abs());
+                    let room = t.sheet.rooms.iter().position(|r| x <= r.bow && x > r.stern);
+                    if hurt.is_some() && room == hurt { return silnik::OPEN }
+                    if edge < wall { return silnik::STEEL }
+                    if t.sheet.rooms.iter().any(|r| (x - r.bow).abs() < wall / 2.0 || (x - r.stern).abs() < wall / 2.0) { return silnik::STEEL }
+                    return silnik::INTERIOR;
+                }
+                if hurt.is_some_and(|i| { let r = &t.sheet.rooms[i]; x < r.bow - 1.0 && x > r.stern + 1.0 }) { return silnik::OPEN }
+                return silnik::FRAME;
+            }
+            if x > sail_x.0 && x < sail_x.1 && z > 0.0 && crate::shape::inside(&sail, x, z) { return silnik::STEEL }
+            if x < -q.half && q.in_fin(x, z) { return silnik::STEEL }
+            silnik::OPEN
+        };
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let p = [(x as f32 + 0.5) * c, (y as f32 + 0.5) * c];
+                let [lx, lz] = e.from(p);
+                let m = kind(lx, lz);
+                if m != silnik::OPEN {
+                    // Kat rosnie dziobem w dol, a dziob jest po lewej.
+                    let r = [p[0] - e.at[0], p[1] - e.at[1]];
+                    self.solids[(y * w + x) as usize] = Solid::new(m, 0, [v[0] + turn * r[1], v[1] - turn * r[0]]);
+                }
+            }
+        }
+        // Rakiety w drodze.
+        let (d, long) = (t.sheet.rocket.diameter, t.sheet.rocket.length);
+        self.rockets.resize(t.flights.len(), [f64::NAN; 2]);
+        for (i, f) in t.flights.iter().enumerate() {
+            let now = [-f.x, -f.y];
+            let was = std::mem::replace(&mut self.rockets[i], now);
+            if matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke)) { continue }
+            let e = self.missile(f);
+            if e.at[1] < -20.0 { continue }
+            let v = if was[0].is_nan() || step <= 0.0 { [0.0; 2] } else { [0, 1].map(|k| ((now[k] - was[k]) / step).clamp(-60.0, 60.0) as f32) };
+            let r = (long / 2.0 + d) as f32;
+            let (x0, x1) = (((e.at[0] - r) / c).max(0.0) as i32, (((e.at[0] + r) / c) as i32 + 1).clamp(0, w));
+            let (y0, y1) = (((e.at[1] - r) / c).max(0.0) as i32, (((e.at[1] + r) / c) as i32 + 1).clamp(0, h));
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let [lx, lz] = e.from([(x as f32 + 0.5) * c, (y as f32 + 0.5) * c]);
+                    // Zaokraglony wierzcholek.
+                    let nose = ((lz - (long / 2.0 - d)) / d).clamp(0.0, 1.0);
+                    if lz.abs() < long / 2.0 && lx.abs() < d / 2.0 * (1.0 - nose * nose).sqrt().max(0.05) { self.solids[(y * w + x) as usize] = Solid::new(silnik::ROCKET, 1 + (i % 14) as i16, v) }
+                }
+            }
+        }
+        self.world.set_solids(&self.solids);
+    }
+
+    fn events(&mut self, t: &Trial, q: &Shape) {
+        let e = self.eye(t);
+        for (_, what) in &t.events[self.seen.min(t.events.len())..] {
+            match *what {
+                Event::Open(i) => self.world.burst(Burst { at: e.to(t.sheet.tubes[i], q.ro + q.hump + 0.3), half: [t.sheet.tube[0] as f32 * 0.6, 0.2], what: Mote::Bubble, count: 60, v: [0.0, -1.0], spread: 1.0 }),
+                Event::Crushed(i) => {
+                    let r = &t.sheet.rooms[i];
+                    let n = 7;
+                    for k in 0..n {
+                        let x = r.stern + (r.bow - r.stern) * (k as f64 + 0.5) / n as f64;
+                        self.world.burst(Burst { at: e.to(x, 0.0), half: [(r.bow - r.stern) as f32 / n as f32 / 2.0, q.r as f32 * 0.9], what: Mote::Debris, count: 140, v: [0.0; 2], spread: 9.0 });
+                    }
+                    self.world.blast(Blast { at: e.to((r.bow + r.stern) / 2.0, 0.0), r: 1.5, bar: 12.0, debris: 120, sparks: 260 });
+                }
+                Event::Ended(i, Fate::Broke) => self.world.blast(Blast { at: e.to(t.sheet.tubes[i], q.ro + q.hump), r: 1.0, bar: 15.0, debris: 160, sparks: 300 }),
+                Event::Ignited(i) => if let Some(f) = t.flights.iter().rev().find(|f| f.tube == i) {
+                    let e = self.missile(f);
+                    self.world.burst(Burst { at: e.to(0.0, -t.sheet.rocket.length / 2.0), half: [0.6, 0.3], what: Mote::Spark, count: 220, v: [0.0, 25.0], spread: 18.0 });
+                },
+                _ => {}
+            }
+        }
+        self.seen = t.events.len();
+    }
+
+    fn sources(&mut self, t: &Trial, q: &Shape, dt: f64, step: f64) {
+        let e = self.eye(t);
+        let thick = q.ro * 1.6;
+        // Balast: m3/s na metr grubosci przekroju, po polowie na dziobie i rufie.
+        let tanks = [q.half + q.bow * 0.35, -q.half - q.stern * 0.2];
+        for x in tanks {
+            let mut gas = |z: f64, rate: f64, v: [f32; 2], m: Matter| if rate > 0.01 { self.world.add(Source { at: e.to(x, z), half: [1.4, 0.3], matter: m, rate: rate as f32, v, temp: 12.0 }) };
+            gas(q.top(x) + 0.7, t.vented / thick / 2.0, [0.0, -3.0], Matter::Air);
+            gas(q.bottom(x) - 0.7, t.spilled / thick / 2.0, [0.0, 2.0], Matter::Air);
+        }
+        if t.blown > 0.0 && t.flooded() > 0.01 {
+            for x in tanks {
+                let at = e.to(x, q.bottom(x) - 0.5);
+                self.world.burst(Burst { at, half: [1.6, 0.2], what: Mote::Bubble, count: 10, v: [0.0, 4.0], spread: 1.5 });
+                self.world.add(Source { at, half: [1.6, 0.3], matter: Matter::Air, rate: (t.blown / thick / 2.0 * 0.25).max(0.4) as f32, v: [0.0, 5.0], temp: 5.0 });
+            }
+        }
+        // Woda w przedzialach: tyle, ile przybylo w modelu.
+        for (i, r) in t.sheet.rooms.iter().enumerate() {
+            let more = t.holds[i].water - self.wet[i];
+            self.wet[i] = t.holds[i].water;
+            if more <= 0.0 || Some(i) == t.crushed { continue }
+            let (long, high) = (r.bow - r.stern - 1.0, 2.0 * q.r - 1.0);
+            let full = 0.6 * t.sheet.area * (r.bow - r.stern) * RHO;
+            let rate = (more / full * long * high / step).min(40.0);
+            // Strumien wpada z gory, od strony sciany.
+            self.world.add(Source { at: e.to((r.bow + r.stern) / 2.0, q.r * 0.72), half: [0.4, 0.3], matter: Matter::Water, rate: rate as f32, v: [2.0, 9.0], temp: 8.0 });
+        }
+        // Gaz wyrzutu i plomien silnika.
+        let w = t.sheet.tube[0];
+        let hot = t.project.tubes().is_some_and(|q| q.2.launch == Launch::Gas);
+        for f in &t.flights {
+            let m = self.missile(f);
+            if m.at[1] < -40.0 { continue }
+            let long = t.sheet.rocket.length;
+            let (matter, temp) = if hot { (Matter::Steam, 400.0) } else { (Matter::Air, 15.0) };
+            let pace = (dt / step) as f32;
+            match f.phase {
+                Phase::Tube => self.world.add(Source { at: { let base = q.ro + q.hump - t.sheet.tube[1] + 0.7; e.to(t.sheet.tubes[f.tube], (f.y + t.depth - long / 2.0 - 0.6).max(base)) }, half: [w as f32 * 0.4, 0.4], matter, rate: ((w * f.vy * 1.7) as f32 + 8.0) * pace, v: [0.0; 2], temp }),
+                // Reszta gazu wychodzi z rury za rakieta.
+                Phase::Water if f.age < 1.6 => self.world.add(Source { at: e.to(t.sheet.tubes[f.tube], q.ro + q.hump - 1.5), half: [w as f32 * 0.4, 0.5], matter, rate: (w * f.muzzle * 1.2 * (1.0 - f.age / 1.6)) as f32, v: [0.0, -6.0], temp }),
+                Phase::Burn { .. } => {
+                    let at = m.to(0.0, -long / 2.0 - 0.4);
+                    let (o, d) = (m.to(0.0, 0.0), m.to(0.0, -1.0));
+                    let n = [d[0] - o[0], d[1] - o[1]];
+                    let size = t.sheet.rocket.diameter as f32;
+                    self.world.add(Source { at, half: [size * 0.5, 0.5], matter: Matter::Fire, rate: 42.0 * size, v: [n[0] * 75.0, n[1] * 75.0 - f.vy as f32 * 0.3], temp: 2700.0 });
+                    self.world.burst(Burst { at, half: [size * 0.35, 0.3], what: Mote::Spark, count: 6, v: [n[0] * 45.0, n[1] * 45.0], spread: 9.0 });
+                }
+                _ => {}
+            }
+        }
+        // Sruba mieci wode i na plytkiej wodzie robi pecherzyki.
+        let (at, r) = q.screw();
+        self.spin += (t.v * step) as f32;
+        if t.v > 2.0 { self.world.burst(Burst { at: e.to(at[0] - 0.4, 0.0), half: [0.2, r as f32 * 0.8], what: Mote::Bubble, count: if t.v > 6.0 { 4 } else { 1 }, v: [1.5, 0.0], spread: 0.6 }) }
+    }
+
+    /// Okret i rakiety w teksturach swiata: dwa piksele na oczko.
+    fn paint(&mut self, t: &Trial, q: &Shape, step: f64) {
+        let k = 2.0 / self.size.cell;
+        let pose = |e: Eye| Pose { at: [e.at[0] * k, e.at[1] * k], k, tilt: e.tilt };
+        self.lids.resize(t.tubes.len(), 0.0);
+        for (l, q) in self.lids.iter_mut().zip(&t.tubes) {
+            let goal = match q { TubeState::Ready => 0.0, TubeState::Busy { left, .. } => ((4.0 - left) as f32).clamp(0.0, 1.0), TubeState::Empty { .. } => 1.0 };
+            *l += (goal - *l).clamp(-1.0, 1.0) * (step as f32 * 4.0).min(1.0);
+        }
+        let mood = Mood {
+            time: t.time as f32,
+            lids: self.lids.clone(),
+            loaded: t.tubes.iter().map(|q| !matches!(q, TubeState::Empty { .. })).collect(),
+            power: (0.15 + 0.85 * t.v / t.sheet.speed.max(0.1)) as f32,
+            screw: self.spin,
+            alarm: t.holds.iter().any(|q| q.hole > 0.0),
+            crushed: t.crushed.map(|i| i as u32),
+        };
+        let long = t.sheet.rocket.length;
+        let shots: Vec<Missile> = t.flights.iter().filter(|f| !matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke))).map(|f| {
+            let e = self.missile(f);
+            (Eye { at: e.to(0.0, -long / 2.0), ..e }, if matches!(f.phase, Phase::Burn { .. }) { 1.0 } else { 0.0 })
+        }).filter(|(e, _)| e.at[1] > -30.0).map(|(e, burning)| Missile { pose: pose(e), burning }).collect();
+        self.artist.flood = t.flooded() as f32;
+        let art = self.artist.draw(&t.project, &t.sheet, q, &pose(self.eye(t)), &mood, &shots);
+        self.world.set_art(art);
+        // Gesto wiszace lampy dziela sie jasnoscia, zeby kajuty nie byly przepalone.
+        let lamps = self.artist.lamps();
+        let list: Vec<Light> = lamps.iter().take(60).map(|l| {
+            let near = lamps.iter().filter(|q| (q.at[0] - l.at[0]).hypot(q.at[1] - l.at[1]) < 5.0 * k).count() as f32;
+            Light { at: [l.at[0] / k, l.at[1] / k], r: 0.35, color: l.color.map(|c| c * (1.3 / near).min(0.8)) }
+        }).collect();
+        self.world.set_lights(&list);
+    }
+
+    /// Rysuje wycinek wokol okretu: `at` to piksel srodka okretu w polu `field`, `cam` srodek i wysokosc widoku w metrach.
+    pub fn draw(&mut self, t: &Trial, target: &wgpu::TextureView, format: wgpu::TextureFormat, field: [f32; 4], at: f32, cam: (f64, f64)) {
+        let k = field[3] / cam.1 as f32;
+        let e = self.eye(t);
+        let x0 = e.at[0] - (at - field[0]) / k;
+        let y0 = (cam.0 - cam.1 / 2.0 - self.corner[1] as f64 * self.size.cell as f64) as f32;
+        self.world.draw(target, format, &View { rect: [x0, y0, x0 + field[2] / k, y0 + field[3] / k], field, white: 1.0, top: 1.0 });
+    }
+}

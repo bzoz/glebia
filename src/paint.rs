@@ -237,6 +237,7 @@ pub struct Press {
     pub queue: wgpu::Queue,
     /// WebGL: bez obliczen na karcie, wiec bez swiata z czastek.
     pub flat: bool,
+    pub format: wgpu::TextureFormat,
     pipe: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     shapes: wgpu::Buffer,
@@ -300,7 +301,7 @@ impl Press {
         });
         let room = 4096;
         let shapes = Self::buffer(&device, room);
-        Press { flat, device, queue, pipe, uniform, shapes, room, atlas, group }
+        Press { flat, format, device, queue, pipe, uniform, shapes, room, atlas, group }
     }
 
     pub(crate) fn buffer(d: &wgpu::Device, n: usize) -> wgpu::Buffer {

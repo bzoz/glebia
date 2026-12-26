@@ -22,20 +22,25 @@ pub struct View {
     history: Vec<[f32; 5]>,
     sampled: f64,
     pub word: String,
+    /// Czas proby, ktory minal w tej klatce, pole widoku i piksel srodka okretu w poziomie.
+    pub spent: f64,
+    pub field: R,
+    pub at: f32,
 }
 impl View {
     pub fn new(p: &Project) -> View {
         let t = Trial::new(p, Sea { wave: Wave { height: 1.2, period: 7.0 }, bottom: 400.0 });
-        View { cam: [0.0, 14.0], high: 100.0, rate: 1.0, now: 1.0, paused: false, aim_depth: 0.0, next: 0, history: vec![], sampled: -1.0, word: String::new(), t }
+        View { cam: [0.0, 14.0], high: 100.0, rate: 1.0, now: 1.0, paused: false, aim_depth: 0.0, next: 0, history: vec![], sampled: -1.0, word: String::new(), spent: 0.0, field: [0.0; 4], at: 0.0, t }
     }
     /// Czy trwa cos, co warto ogladac w zwolnionym tempie.
     fn busy(&self) -> bool { self.t.flights.iter().any(|f| matches!(f.phase, Phase::Tube | Phase::Water | Phase::Coast { .. }) || matches!(f.phase, Phase::Burn { t } if t < 1.5)) }
-    fn run(&mut self, dt: f32, shape: f64) {
+    fn run(&mut self, dt: f32, shape: f64, live: Option<silnik::Size>) {
         let flying = self.t.flights.iter().any(|f| !matches!(f.phase, Phase::Done(_)));
         let opening = self.t.tubes.iter().any(|q| matches!(q, TubeState::Busy { left, .. } if *left < 3.0));
         let goal = if self.paused { 0.0 } else if self.busy() { 0.45 } else if flying || opening || self.t.crushed.is_some() { self.rate.min(1.0) } else { self.rate };
         self.now = if self.paused { 0.0 } else { goal };
-        self.t.step((dt * self.now) as f64);
+        self.spent = (dt * self.now) as f64;
+        self.t.step(self.spent);
         if self.t.time - self.sampled > 0.5 {
             self.sampled = self.t.time;
             let t = &self.t;
@@ -54,6 +59,8 @@ impl View {
         self.high += (high - self.high) * k;
         self.cam[1] += ((low + top) / 2.0 - self.cam[1]) * k;
         self.cam[0] = t.x;
+        // Swiat z czastek ma okno skonczonej wielkosci.
+        if let Some(size) = live { (self.cam[1], self.high) = crate::scene::frame(size, t.depth, self.cam[1], self.high, 1.0 / shape) }
     }
 }
 
@@ -90,11 +97,19 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     let s = u.s;
     let q = plan(w, h, s, LEFT);
     let f = q.field;
-    v.run(dt, (f[3] / (f[2] - 66.0 * s)) as f64);
+    v.run(dt, (f[3] / (f[2] - 66.0 * s)) as f64, a.live);
+    v.field = f;
+    v.at = f[0] + (f[2] - 66.0 * s) / 2.0 + (a.shape.nose() + a.shape.tail()) as f32 / 2.0 * (f[3] / v.high as f32);
     u.p.clip(Some(f));
     scene(a, &v, u, f);
     scale(&v, u, f);
     u.p.clip(None);
+    let r = [f[0] + 10.0 * s, f[1] + if q.tall { 46.0 } else { 10.0 } * s, 196.0 * s, 30.0 * s];
+    if let Some(i) = u.choice(r, &["Schemat", "Realistyczny"], a.live.is_some() as usize) {
+        a.real = i == 1;
+    }
+    // Takze przy pierwszym wejsciu, zeby bylo wiadomo, skad schemat.
+    if a.real && a.flat { a.real = false; a.say("Widok realistyczny potrzebuje WebGPU, a ta przeglądarka go nie włączyła.") }
     left(&mut v, u, q.left);
     right(&mut v, u, q.right);
     if u.i.key(Key::Space) && !v.paused { v.paused = true } else if u.i.key(Key::Space) { v.paused = false }
@@ -109,6 +124,7 @@ fn scene(a: &App, v: &View, u: &mut Ui, f: R) {
     let k = f[3] / v.high as f32;
     let y = |d: f64| f[1] + f[3] / 2.0 + (d - v.cam[1]) as f32 * k;
     let (sea, end) = (y(0.0), f[1] + f[3]);
+    if a.live.is_none() {
     u.p.rect(f[0], f[1], f[2], (sea - f[1]).clamp(0.0, f[3]), 0.0, hex(0x1B3358));
     // Woda ciemnieje z glebokoscia.
     let n = 24;
@@ -118,9 +134,12 @@ fn scene(a: &App, v: &View, u: &mut Ui, f: R) {
         let d = ((p - sea) / k / 160.0).clamp(0.0, 1.0);
         u.p.column(f[0], f[0] + f[2], [p.floor(); 2], [q.floor() + 0.0; 2], blend(hex(0x0D4A63), hex(0x061C30), d));
     }
+    }
     let t = &v.t;
     let mid = (a.shape.nose() + a.shape.tail()) as f32 / 2.0;
     let eye = Eye { at: [f[0] + (f[2] - 66.0 * s) / 2.0 + mid * k, y(t.depth)], k, tilt: t.angle() as f32 };
+    // Realistyczny okret i rakiety sa juz w obrazie swiata.
+    if a.live.is_some() { return }
     draw::boat(u.p, &eye, &a.project, &a.sheet, &a.shape, (s * k / 9.0).clamp(0.5, 1.0), &Marks { chosen: None, hover: None, labels: false });
     for q in &t.flights {
         if matches!(q.phase, Phase::Done(Fate::Flew | Fate::Broke)) { continue }

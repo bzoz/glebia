@@ -3,11 +3,15 @@
 use crate::model::{boat::{Owner, Sheet}, *};
 use crate::paint::{alpha, Frame, Paint, Press, Weight::*};
 use crate::screens::{design, rocket, trial};
+use crate::scene::Scene;
 use crate::shape::Shape;
 use crate::ui::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab { Design, Rocket, Trial }
+
+/// Dokladnosci swiata od najlepszej, wszystkie na 240 x 135 m.
+const GRAINS: [silnik::Size; 3] = [silnik::Size { w: 960, h: 540, cell: 0.25 }, silnik::Size { w: 640, h: 360, cell: 0.375 }, silnik::Size { w: 480, h: 270, cell: 0.5 }];
 
 pub struct App {
     paint: Option<Paint>,
@@ -17,6 +21,17 @@ pub struct App {
     /// Ktora karta rakiety jest widoczna, gdy dwie sie nie mieszcza.
     pub card: usize,
     saved: Option<Project>,
+    /// Swiat z czastek; powstaje przy pierwszej probie.
+    scene: Option<Scene>,
+    /// Czy gracz chce widok realistyczny i czy karta go teraz rysuje.
+    pub real: bool,
+    pub live: Option<silnik::Size>,
+    /// Dokladnosc swiata: 0 najlepsza; spada, gdy karta nie nadaza.
+    pub grain: usize,
+    /// Sredni czas klatki [s] i ile klatek juz trwa pomiar.
+    pace: (f32, u32),
+    /// Karta bez obliczen (WebGL): zostaje schemat.
+    pub flat: bool,
     pub time: f32,
     pub held: Option<u32>,
     pub marks: Vec<(R, String)>,
@@ -41,7 +56,7 @@ impl App {
         let project = Project::under();
         let sheet = project.sheet();
         App {
-            paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, time: 0.0, held: None, marks: vec![], tab: Tab::Design,
+            paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: (0.0, 0), flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Design,
             shape: Shape::of(&project, &sheet), sheet, settled: project.clone(), project, undo: vec![], redo: vec![],
             design: Default::default(), trial: None, toast: None,
         }
@@ -73,13 +88,32 @@ impl App {
 
     /// Cala klatka: ruch, swiat i interfejs.
     pub fn draw(&mut self, press: &mut Press, input: &Input, w: u32, h: u32, dt: f32, out: &wgpu::TextureView) {
+        self.flat = press.flat;
+        self.live = (self.real && !self.flat).then(|| GRAINS[self.grain]);
         let f = self.frame(input, w as f32, h as f32, dt);
-        press.draw(self.paint.as_mut().unwrap(), &f, out, false);
+        let mut under = false;
+        if let (Tab::Trial, Some(size), Some(v)) = (self.tab, self.live, &self.trial) {
+            if self.scene.as_ref().is_some_and(|s| s.size() != size) { self.scene = None }
+            let scene = self.scene.get_or_insert_with(|| Scene::new(&press.device, &press.queue, size));
+            scene.step(&v.t, &self.shape, v.spent, dt as f64);
+            scene.draw(&v.t, out, press.format, v.field, v.at, (v.cam[1], v.high));
+            under = true;
+            // Przez pierwsze klatki karta dopiero sie rozpedza.
+            self.pace.1 += 1;
+            if self.pace.1 > 40 { self.pace.0 += (dt - self.pace.0) * if self.pace.1 == 41 { 1.0 } else { 0.03 } }
+            if self.pace.1 > 130 && self.pace.0 > 1.0 / 33.0 {
+                let slow = std::mem::take(&mut self.pace).0;
+                if self.grain + 1 < GRAINS.len() { self.grain += 1 } else if slow > 1.0 / 18.0 { self.real = false; self.say("Karta nie nadąża za cząstkami, więc wracam do schematu.") }
+            }
+        }
+        press.draw(self.paint.as_mut().unwrap(), &f, out, under);
     }
     /// Polecenia nagrywarki i testow.
     pub fn command(&mut self, name: &str, rest: &str) {
         match name {
             "gotowiec" => self.open(match rest { "pierwszy" => Project::first(), "fala" => Project::under(), _ => Project::sixteen() }),
+            "schemat" => self.real = false,
+            "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
             "wybierz" => self.design.chosen = self.sheet.parts.iter().find(|p| p.name == rest).map(|p| p.owner),
             // Sama proba bez rysowania, tyle sekund.
             "skok" => { let v = self.trial.as_mut().expect("proba"); v.t.orders.depth = v.aim_depth; for _ in 0..(rest.parse::<f32>().unwrap() * 50.0) as u32 { v.t.step(0.02) } }
