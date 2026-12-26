@@ -277,6 +277,7 @@ impl Sight {
                 Mote::Debris => 2.0,
                 Mote::Bubble => 3.0,
                 Mote::Drop => 4.0,
+                Mote::Ember => 5.0,
             };
             let n = b.count.min(HALF - count);
             let c = |v: [f32; 2]| v.map(|x| x / size.cell);

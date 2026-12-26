@@ -34,7 +34,7 @@ fn fog(@builtin(global_invocation_id) id: vec3u) {
     if (look.glow > 0.5) { e += textureSampleLevel(glow_art, samp, uv, 0.0).rgb * 0.16; }
     for (var k = 0u; k < look.nlight; k++) {
         let l = lamps[k];
-        e += l.color.rgb * smoothstep(l.r + 0.7, l.r - 0.7, length(p - l.at)) * 0.3;
+        e += l.color.rgb * smoothstep(l.r + 0.7, l.r - 0.7, length(p - l.at)) * 0.9;
     }
     if (look.flash.w >= 0.0 && look.flash.w < 0.5) {
         e += vec3f(1.0, 0.82, 0.58) * 2.2 * smoothstep(look.flash.z, 0.0, length(p - look.flash.xy)) * exp(-look.flash.w * 11.0);

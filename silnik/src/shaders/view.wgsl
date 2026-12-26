@@ -15,6 +15,9 @@
 @group(0) @binding(14) var tex_a: texture_2d<f32>;
 @group(0) @binding(15) var tex_b: texture_2d<f32>;
 
+struct Lamp { at: vec2f, r: f32, pad: f32, color: vec4f };
+@group(0) @binding(16) var<storage, read> lamps: array<Lamp, 64>;
+
 struct FV { @builtin(position) at: vec4f, @location(0) uv: vec2f };
 @vertex
 fn full_vs(@builtin(vertex_index) v: u32) -> FV {
@@ -62,7 +65,7 @@ fn heaven(p: vec2i, light: vec3f) -> vec3f {
     let cp = vec2f((f.x + drift) * 0.0042, f.y * 0.017);
     let c0 = fbm(cp + vec2f(3.0, 0.0));
     let cover = c0 - 0.50 - 0.22 * exp(-max(md - 20.0, 0.0) / 60.0) + 0.10 * smoothstep(0.1, 0.6, y) - 0.25 * smoothstep(0.78, 0.95, y);
-    if (cover > 0.0) {
+    if (cover > 0.0 && md > 36.0) {
         let lower = fbm(cp + vec2f(3.0, 0.11));
         let tone = bands(clamp((c0 - lower) * 4.5 + 0.35, 0.0, 1.0), 3.0, p);
         let nd = mix(vec3f(0.055, 0.085, 0.150), vec3f(0.16, 0.26, 0.31), y);
@@ -94,7 +97,7 @@ fn deep(p: vec2i, light: vec3f) -> vec3f {
     let k = bands(clamp(under / 90.0, 0.0, 1.0), 30.0, p);
     let day = 1.0 + 0.9 * (1.0 - env.night);
     var col = mix(vec3f(0.095, 0.400, 0.470), vec3f(0.050, 0.225, 0.330), smoothstep(0.0, 0.30, k));
-    col = mix(col, vec3f(0.018, 0.070, 0.135), smoothstep(0.22, 0.95, k));
+    col = mix(col, vec3f(0.026, 0.092, 0.170), smoothstep(0.22, 0.95, k));
     col *= mix(1.0, 0.30, smoothstep(90.0, 420.0, under));
     let slant = f.x + look.pan.x * 0.3 + (f.y + look.pan.y) * 0.42;
     let ray = vnoise(vec2f(slant * 0.0055, env.time * 0.06)) * 0.65 + vnoise(vec2f(slant * 0.019, 7.0 - env.time * 0.09)) * 0.35;
@@ -114,7 +117,7 @@ fn deep(p: vec2i, light: vec3f) -> vec3f {
         let l = f32(n);
         let x = f.x + floor(look.pan.x * (0.10 + 0.16 * l));
         let top = scene().y - 120.0 + 70.0 * l - vnoise(vec2f(x * 0.0045, 3.0 + 9.0 * l)) * 130.0 - vnoise(vec2f(x * 0.026, 11.0 + l)) * 20.0;
-        if (f.y > top) { col = mix(vec3f(0.022, 0.085, 0.140), vec3f(0.011, 0.045, 0.080), l) * (1.0 + 0.5 * bands(clamp(1.0 - (f.y - top) / 60.0, 0.0, 1.0), 4.0, p)) * mix(1.0, 0.4, smoothstep(90.0, 420.0, under)); }
+        if (f.y > top) { col = mix(vec3f(0.032, 0.108, 0.175), vec3f(0.018, 0.064, 0.112), l) * (1.0 + 0.5 * bands(clamp(1.0 - (f.y - top) / 60.0, 0.0, 1.0), 4.0, p)) * mix(1.0, 0.4, smoothstep(90.0, 420.0, under)); }
     }
     // Drobiny.
     for (var n = 0; n < 3; n++) {
@@ -174,7 +177,7 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
     let full = a > 0.5;
     let drop = !full && grains > 0.0;
     var col: vec3f;
-    if (in_ship) { col = room(p) * (0.10 + light * 0.9); }
+    if (in_ship) { col = room(p) * (0.20 + light); }
     else if (f32(p.y) < env.level * 2.0 - 22.0 && !full) { col = heaven(p, air); }
     else if (full || i.at.y * 0.5 > env.level + max(swell, 0.0) + 5.0) { col = deep(p, air); }
     else { col = heaven(p, air); }
@@ -199,7 +202,11 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
             let shore = smoothstep(0.92, 0.55, a);
             let facing = max(dot(normalize(g1 + vec2f(0.0, 1e-4)), vec2f(0.0, 1.0)), 0.0);
             col += lin(vec3f(0.55, 0.80, 0.82)) * lit * bands(shore, 3.0, p) * (0.16 + 0.55 * facing);
-        } else if (a > 0.12) {
+        } else if (!in_ship && under_level && look.back < 0.5) {
+            // Srodek pecherza: jasniejszy od wody, z polyskiem u gory.
+            col = mix(col, lin(vec3f(0.30, 0.56, 0.62)) * lit, 0.30 + 0.20 * bands(clamp(-g1.y * 1.5, 0.0, 1.0), 3.0, p));
+        }
+        if (!full && a > 0.12) {
             // Rozrzedzona woda i mgielka przy powierzchni.
             let e = bands(smoothstep(0.12, 0.5, a), 4.0, p);
             col = mix(col, lin(vec3f(0.36, 0.60, 0.66)) * lit * 1.1, e * 0.45);
@@ -210,9 +217,9 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
             let grain = vnoise(vec2f(p) * 0.30 + look.pan * 0.3) * 0.5 + vnoise(vec2f(p) * 0.75) * 0.25 + 0.55;
             let f = bands(clamp(foam * grain, 0.0, 1.0), 6.0, p);
             let near_top = smoothstep(0.98, 0.60, amount(uv - vec2f(0.0, 5.0) * px));
-            let tint = mix(lin(vec3f(0.36, 0.74, 0.78)), lin(vec3f(0.86, 0.94, 0.95)), max(near_top, smoothstep(0.5, 1.0, f)));
+            let tint = mix(lin(vec3f(0.24, 0.58, 0.64)), lin(vec3f(0.86, 0.94, 0.95)), max(near_top, smoothstep(0.45, 1.0, f)));
             let n = clamp(g1 * 2.0, vec2f(-1.0), vec2f(1.0));
-            col = mix(col, tint * lit * (1.0 + 0.3 * dot(n, moon)), f * mix(0.62, 0.92, near_top));
+            col = mix(col, tint * lit * (1.0 + 0.3 * dot(n, moon)), f * mix(0.60, 0.88, near_top));
         }
     }
 
@@ -231,6 +238,11 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
         let rim = max(dot(n, dir), 0.0);
         col = metal(p, sol) * max(0.16 + light * (0.85 + 1.6 * rim) + vec3f(0.36, 0.45, 0.50) * dot(n, moon) * 0.5, vec3f(0.05));
         covered = true;
+    }
+    for (var k = 0u; k < look.nlight; k++) {
+        let l = lamps[k];
+        let d = abs(i.at.xy - l.at * 2.0);
+        if (d.x < l.r * 4.0 && d.y < max(l.r * 1.4, 1.0)) { col = l.color.rgb * 2.2; }
     }
     if (look.glow > 0.5) { col += textureSampleLevel(glow_art, samp, uv, 0.0).rgb; }
 

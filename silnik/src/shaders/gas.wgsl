@@ -51,10 +51,11 @@ fn carry(@builtin(global_invocation_id) id: vec3u) {
     let calm = wave(p.x, max(p.y - env.level, 0.0)).yz * env.cell;
     let rush = length(fl.xy - select(vec2f(0.0), calm, env.level > 0.0 && mt.w < 0.5));
     let n = vnoise(p * 0.9 + vec2f(f32(env.frame) * 0.31, f32(env.frame) * -0.17));
-    f.x += edge * smoothstep(1.4, 6.0, rush) * (0.3 + 1.4 * n) * 9.0 * env.dt;
+    f.x += edge * smoothstep(1.6, 9.0, rush) * (0.2 + 1.5 * n * n) * 7.0 * env.dt;
     let deep = smoothstep(0.6, 0.95, above);
     f.x *= exp(-mix(0.32, 0.55, deep) * env.dt);
     if (wet < 0.08) { f.x *= 0.85; }
+    if (textureLoad(solid_tex, vec2i(p), 0).z > 0) { f = vec4f(0.0); }
     if (any((p + env.scroll) < vec2f(0.0)) || any((p + env.scroll) >= size())) { f = vec4f(0.0); }
     textureStore(foam_out, id.xy, clamp(f, vec4f(0.0), vec4f(1.6)));
 }

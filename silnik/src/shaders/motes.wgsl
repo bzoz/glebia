@@ -20,7 +20,7 @@ fn hard(p: vec2f) -> bool {
 }
 fn life_of(kind: f32, r: f32) -> f32 {
     if (kind == 1.0) { return 0.5 + 1.6 * r * r; }
-    if (kind == 2.0) { return 5.0 + 8.0 * r; }
+    if (kind == 2.0 || kind == 5.0) { return 5.0 + 8.0 * r; }
     if (kind == 3.0) { return 3.0 + 9.0 * r; }
     return 1.0 + 2.0 * r;
 }
@@ -94,7 +94,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     if (m.kind == 1.0) {
         if (wet) { m.life -= dt * 6.0; m.v = mix(m.v, v, 1.0 - exp(-14.0 * dt)); }
         else { m.v.y += g * 0.7 * dt; m.v = mix(m.v, v, 1.0 - exp(-1.6 * dt)); }
-    } else if (m.kind == 2.0) {
+    } else if (m.kind == 2.0 || m.kind == 5.0) {
         if (wet) { m.v = mix(m.v, v + vec2f(0.0, 5.0 + 9.0 * m.seed), 1.0 - exp(-3.5 * dt)); } else { m.v.y += g * dt; m.v *= exp(-0.12 * dt); }
     } else if (m.kind == 3.0) {
         let wob = sin(env.time * (5.0 + 4.0 * m.seed) + m.seed * 90.0) * 2.4;
@@ -128,9 +128,9 @@ fn mote_vs(@builtin(vertex_index) i: u32) -> MV {
     var col = vec4f(0.0);
     let base = floor(m.p * 2.0);
     if (m.kind == 1.0) { col = vec4f(flame(0.5 + 2.0 * left) * 0.9, 0.0); }
-    else if (m.kind == 2.0) {
+    else if (m.kind == 2.0 || m.kind == 5.0) {
         big = select(select(1.0, 2.0, m.seed > 0.45), 3.0, m.seed > 0.88);
-        let hot = smoothstep(m.full - 1.4, m.full, m.life);
+        let hot = smoothstep(m.full - 1.4, m.full, m.life) * f32(m.kind == 5.0);
         col = vec4f(mix(vec3f(0.030, 0.028, 0.030), vec3f(0.085, 0.075, 0.070), fract(m.seed * 7.0)) + flame(hot * 1.2) * 0.5, 1.0);
     } else if (m.kind == 3.0) {
         big = select(1.0, 2.0, m.seed > 0.86);

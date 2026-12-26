@@ -3,12 +3,11 @@
 use crate::paint::{alpha, hex, Col, Paint, Weight, V2};
 use Weight::*;
 
-pub const BACK: Col = hex(0x0F1D3D);
-pub const PANEL: Col = hex(0x12204A);
-pub const DEEP: Col = hex(0x0B1730);
-pub const EDGE: Col = hex(0x2A3B6B);
-pub const TEXT: Col = hex(0xEAF1FF);
-pub const SUB: Col = hex(0x9FB0D8);
+/// Barwy zalezne od ekranu: niebieska kartka w projekcie, granat w probie.
+#[derive(Clone, Copy)]
+pub struct Look { pub back: Col, pub deep: Col, pub edge: Col, pub text: Col, pub sub: Col }
+pub const SHEET: Look = Look { back: hex(0x163D86), deep: hex(0x12326F), edge: hex(0x3E6DBE), text: hex(0xEAF1FF), sub: hex(0xA9C0EC) };
+pub const NIGHT: Look = Look { back: hex(0x101E40), deep: hex(0x0B1530), edge: hex(0x263A68), text: hex(0xEAF1FF), sub: hex(0x93A5CC) };
 pub const ACCENT: Col = hex(0xFFD23F);
 pub const INK: Col = hex(0x0B1730);
 pub const RED: Col = hex(0xE5484D);
@@ -70,6 +69,7 @@ pub struct Ui<'a> {
     pub p: &'a mut Paint,
     pub i: &'a Input,
     pub s: f32,
+    pub l: Look,
     /// Ktory suwak jest trzymany.
     pub held: &'a mut Option<u32>,
     /// Myszka jest nad czyms z interfejsu, wiec swiat pod spodem jej nie dostaje.
@@ -90,8 +90,34 @@ impl Ui<'_> {
     pub fn right(&mut self, x: f32, y: f32, t: &str, px: f32, w: Weight, c: Col) { self.p.right(x, y, t, px * self.s, w, c) }
     pub fn panel(&mut self, r: R) {
         self.busy |= self.over(r);
-        self.p.rect(r[0], r[1], r[2], r[3], 10.0 * self.s, alpha(BACK, 0.94));
-        self.p.frame(r[0], r[1], r[2], r[3], 10.0 * self.s, 1.0 * self.s, EDGE);
+        self.p.rect(r[0], r[1], r[2], r[3], 10.0 * self.s, alpha(self.l.back, 0.94));
+        self.p.frame(r[0], r[1], r[2], r[3], 10.0 * self.s, 1.0 * self.s, self.l.edge);
+    }
+    pub fn panel_flat(&mut self, r: R) {
+        self.busy |= self.over(r);
+        self.p.rect(r[0], r[1], r[2], r[3], 0.0, self.l.back);
+    }
+    /// Kilka wariantow obok siebie; oddaje kliknietego.
+    pub fn choice(&mut self, r: R, names: &[&str], on: usize) -> Option<usize> {
+        let gap = 5.0 * self.s;
+        let w = (r[2] - gap * (names.len() as f32 - 1.0)) / names.len() as f32;
+        (0..names.len()).filter(|i| self.button([r[0] + (w + gap) * *i as f32, r[1], w, r[3]], names[*i], *i == on)).last()
+    }
+    /// Suwak z prawdziwa liczba, skokiem i zakresem.
+    pub fn dial(&mut self, id: u32, at: [f32; 3], name: &str, unit: &str, v: &mut f64, range: [f64; 2], step: f64) -> bool {
+        let places = if step >= 0.999 { 0 } else if step >= 0.0999 { 1 } else { 2 };
+        let t = format!("{}{}{}", num(*v, places), if unit.is_empty() { "" } else { " " }, unit);
+        let k = ((*v - range[0]) / (range[1] - range[0])) as f32;
+        let Some(k) = self.slider(id, at[0], at[1], at[2], name, &t, k) else { return false };
+        let new = (((range[0] + k as f64 * (range[1] - range[0])) / step).round() * step).clamp(range[0], range[1]);
+        let changed = (new - *v).abs() > step * 0.01;
+        if changed { *v = new }
+        changed
+    }
+    /// Wiersz: nazwa po lewej, liczba po prawej.
+    pub fn row(&mut self, x: f32, y: f32, w: f32, name: &str, value: &str, c: Col) {
+        self.text(x, y, name, 13.5, Regular, self.l.sub);
+        self.right(x + w, y, value, 14.0, Bold, c);
     }
     pub fn button(&mut self, r: R, t: &str, on: bool) -> bool { self.colored(r, t, on, ACCENT, INK) }
     pub fn colored(&mut self, r: R, t: &str, on: bool, fill: Col, ink: Col) -> bool {
@@ -100,34 +126,34 @@ impl Ui<'_> {
             self.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, fill);
             if over { self.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, [1.0, 1.0, 1.0, 0.12]) }
         } else {
-            self.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, if over { EDGE } else { DEEP });
-            self.p.frame(r[0], r[1], r[2], r[3], 7.0 * s, 1.5 * s, EDGE);
+            self.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, if over { self.l.edge } else { self.l.deep });
+            self.p.frame(r[0], r[1], r[2], r[3], 7.0 * s, 1.5 * s, self.l.edge);
         }
         let wide = self.p.width(t, 15.0 * s, Medium);
         let px = (15.0 * s * ((r[2] - 10.0 * s) / wide).min(1.0)).floor().max(8.0);
-        self.p.center(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 + 0.34 * px, t, px, Medium, if on { ink } else { TEXT });
+        self.p.center(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 + 0.34 * px, t, px, Medium, if on { ink } else { self.l.text });
         self.hit(r, t)
     }
     pub fn switch(&mut self, r: R, name: &str, state: &str, on: bool) -> bool {
         let s = self.s;
         let over = self.over(r);
-        self.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, if over { EDGE } else { DEEP });
-        self.p.frame(r[0], r[1], r[2], r[3], 7.0 * s, 1.5 * s, EDGE);
-        self.text(r[0] + 11.0 * s, r[1] + 17.0 * s, name, 14.0, Medium, TEXT);
-        self.text(r[0] + 11.0 * s, r[1] + 33.0 * s, state, 12.0, Regular, SUB);
+        self.p.rect(r[0], r[1], r[2], r[3], 7.0 * s, if over { self.l.edge } else { self.l.deep });
+        self.p.frame(r[0], r[1], r[2], r[3], 7.0 * s, 1.5 * s, self.l.edge);
+        self.text(r[0] + 11.0 * s, r[1] + 17.0 * s, name, 14.0, Medium, self.l.text);
+        self.text(r[0] + 11.0 * s, r[1] + 33.0 * s, state, 12.0, Regular, self.l.sub);
         let (w, h) = (32.0 * s, 17.0 * s);
         let (x, y) = (r[0] + r[2] - w - 10.0 * s, r[1] + (r[3] - h) / 2.0);
-        self.p.rect(x, y, w, h, h / 2.0, if on { ACCENT } else { EDGE });
-        self.p.disc(if on { x + w - h / 2.0 } else { x + h / 2.0 }, y + h / 2.0, h / 2.0 - 3.0 * s, if on { INK } else { SUB });
+        self.p.rect(x, y, w, h, h / 2.0, if on { ACCENT } else { self.l.edge });
+        self.p.disc(if on { x + w - h / 2.0 } else { x + h / 2.0 }, y + h / 2.0, h / 2.0 - 3.0 * s, if on { INK } else { self.l.sub });
         self.hit(r, name)
     }
     /// Suwak; oddaje nowe polozenie 0..1, gdy jest trzymany.
     pub fn slider(&mut self, id: u32, x: f32, y: f32, w: f32, name: &str, value: &str, k: f32) -> Option<f32> {
         let s = self.s;
-        self.text(x, y, name, 13.5, Regular, SUB);
-        self.right(x + w, y, value, 14.0, Bold, TEXT);
+        self.text(x, y, name, 13.5, Regular, self.l.sub);
+        self.right(x + w, y, value, 14.0, Bold, self.l.text);
         let (ly, k) = (y + 16.0 * s, k.clamp(0.0, 1.0));
-        self.p.rect(x, ly - 1.25 * s, w, 2.5 * s, 1.25 * s, EDGE);
+        self.p.rect(x, ly - 1.25 * s, w, 2.5 * s, 1.25 * s, self.l.edge);
         self.p.rect(x, ly - 1.25 * s, w * k, 2.5 * s, 1.25 * s, ACCENT);
         let grip = [x - 8.0 * s, ly - 10.0 * s, w + 16.0 * s, 20.0 * s];
         if self.hit(grip, name) { *self.held = Some(id) }

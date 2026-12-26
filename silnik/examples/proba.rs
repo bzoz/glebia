@@ -57,11 +57,15 @@ fn main() {
         6 => s.boat = Some(Boat { v: [0.0; 2], ..Boat::new([125.0, 74.0]) }),
         _ => {}
     }
-    world.set_sea(Sea { level: s.level, waves, wind: 4.0, night });
+    if let Some(w) = opt("--fale").and_then(|s| s.parse().ok()) {
+        waves = w;
+    }
+    let wind = opt("--wiatr").and_then(|s| s.parse().ok()).unwrap_or(4.0);
+    world.set_sea(Sea { level: s.level, waves, wind, night });
     let mut solids = raster(size, s.boat.as_ref(), s.rocket.as_ref(), s.rock);
     world.set_solids(&solids);
     let mut fill = sea(size, &solids, s.level);
-    if which == 0 {
+    if which == 0 && !args.iter().any(|a| a == "--spokoj") {
         // Kropla spada do morza.
         for (i, f) in fill.iter_mut().enumerate() {
             let p = [((i as u32 % size.w) as f32 + 0.5) * size.cell, ((i as u32 / size.w) as f32 + 0.5) * size.cell];

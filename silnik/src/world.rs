@@ -51,6 +51,10 @@ pub(crate) struct Env {
     scroll: [f32; 2],
     carry: f32,
     pull: f32,
+    ride_dt: f32,
+    spill: f32,
+    hue: f32,
+    spare: f32,
     waves: [[f32; 4]; 6],
     src: [Src; SOURCES],
 }
@@ -148,6 +152,10 @@ pub struct World {
     pub(crate) sea: Sea,
     shifted: [i32; 2],
     moved: bool,
+    /// Cialo z maski ma predkosc, wiec czastki jada razem z nim.
+    going: bool,
+    /// Ile czastek ma miec morze, gdy okno jedzie.
+    due: f64,
     frame_dt: f32,
     sources: Vec<Source>,
     owed: Vec<f32>,
@@ -197,6 +205,7 @@ impl World {
         kit.buffer("env", std::mem::size_of::<Env>() as u64, uniform);
         kit.storage("parts", cap as u64 * 16);
         kit.storage("twist", cap as u64 * 16);
+        kit.storage("ride", cap as u64 * 8);
         kit.storage("acc", n * 20);
         kit.storage("dots", n * 16);
         kit.storage("spare", cap as u64 * 4 + 4);
@@ -306,6 +315,8 @@ impl World {
             sea: Sea::default(),
             shifted: [0, 0],
             moved: true,
+            going: false,
+            due: 0.0,
             frame_dt: 1.0 / 60.0,
             sources: vec![],
             owed: vec![],
@@ -457,7 +468,7 @@ impl World {
         put("q", bytemuck::cast_slice(&q));
         put("qg", bytemuck::cast_slice(&q));
         let mut e = self.kit.device.create_command_encoder(&Default::default());
-        for name in ["guv", "uv", "dots", "tally"] {
+        for name in ["guv", "uv", "dots", "tally", "ride"] {
             e.clear_buffer(self.kit.buf(name), 0, None);
         }
         for name in ["gas_a", "gas_b", "gas_mid", "foam_a", "foam_b", "flow"] {
@@ -477,6 +488,7 @@ impl World {
         self.moved = true;
         self.shifted = [0, 0];
         self.stats.particles = full;
+        self.due = full as f64;
         self.stats.water = full as f32 * self.per();
     }
 
@@ -511,12 +523,14 @@ impl World {
             self.solids.size(),
         );
         self.moved = true;
+        self.going |= solids.iter().any(|s| s.material > 0 && (s.vx != 0 || s.vy != 0));
     }
     /// Kto rysuje w niej sam, niech zawola `solids_changed`.
     pub fn solids_texture(&self) -> &wgpu::Texture {
         &self.solids
     }
     pub fn solids_changed(&mut self) {
+        self.going = true;
         self.moved = true;
     }
     pub fn shift(&mut self, cells: [i32; 2]) {
@@ -530,7 +544,7 @@ impl World {
     }
     pub fn blast(&mut self, b: Blast) {
         let half = [b.r * 0.6; 2];
-        self.sight.bursts.push(Burst { at: b.at, half, what: Mote::Debris, count: b.debris, v: [0.0, -4.0], spread: 26.0 });
+        self.sight.bursts.push(Burst { at: b.at, half, what: Mote::Ember, count: b.debris, v: [0.0, -4.0], spread: 26.0 });
         self.sight.bursts.push(Burst { at: b.at, half, what: Mote::Spark, count: b.sparks, v: [0.0, -5.0], spread: 45.0 });
         self.sight.flash(b.at, b.r * (1.0 + b.bar.max(0.0).sqrt() * 0.5));
         self.blasts.push((b, 5));
@@ -582,6 +596,9 @@ impl World {
         self.sources.clear();
         self.sight.slid(self.shifted);
         self.shifted = [0, 0];
+        if !self.moved {
+            self.going = false;
+        }
         self.moved = false;
     }
 
@@ -595,6 +612,7 @@ impl World {
         env.time += dt;
         env.frame = env.frame.wrapping_add(1);
         env.carry = if first && self.moved { self.frame_dt } else { 0.0 };
+        env.ride_dt = if last { self.frame_dt } else { 0.0 };
         env.scroll = if first { self.shifted.map(|x| x as f32) } else { [0.0; 2] };
 
         // --- zrodla ---
@@ -645,6 +663,12 @@ impl World {
         env.nsrc = list.len() as u32;
         env.src[..list.len()].copy_from_slice(&list);
         env.nspawn = spawns.len() as u32;
+        // Okno jedzie: przez brzegi wplywa i wyplywa woda, wiec poziom pilnujemy tym, ile jej dolewamy.
+        self.due += poured as f64 - tally.iter().sum::<i32>() as f64;
+        if first && env.level > 0.0 {
+            self.due += self.shifted[1] as f64 * self.size.w as f64 * PER_CELL as f64;
+        }
+        env.spill = ((self.stats.particles as f64 - self.due) / (self.size.w as f64 * PER_CELL as f64) * 6.0).clamp(-40.0, 40.0) as f32;
         let extra = if self.shifted != [0, 0] || env.level < 0.0 { self.size.w * 16 + self.size.h * 16 + (self.shifted[0].unsigned_abs() * self.size.h + self.shifted[1].unsigned_abs() * self.size.w) * 4 } else { 0 };
         env.parts = (env.parts + poured + extra).min(self.cap);
         self.queue.write_buffer(self.kit.buf("env"), 0, bytemuck::bytes_of(env));
@@ -667,7 +691,7 @@ impl World {
             if scrolled {
                 self.slide.iter().for_each(|n| n.run(&mut p));
             }
-            if env.carry > 0.0 || scrolled || env.level < 0.0 || env.src[..list.len()].iter().any(|s| s.kind == 0.0) {
+            if first && self.going || scrolled || env.carry > 0.0 || env.level < 0.0 || env.src[..list.len()].iter().any(|s| s.kind == 0.0) {
                 self.settle.run_n(&mut p, each);
             }
             if poured > 0 {

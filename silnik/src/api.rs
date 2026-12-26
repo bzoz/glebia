@@ -90,6 +90,8 @@ pub enum Mote {
     Debris,
     Bubble,
     Drop,
+    /// Odlamek, ktory jeszcze sie zarzy.
+    Ember,
 }
 
 #[derive(Clone, Copy, Debug)]

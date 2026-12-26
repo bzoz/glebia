@@ -10,6 +10,8 @@
 @group(0) @binding(9) var<storage, read> spawns: array<Spawn>;
 @group(0) @binding(10) var<storage, read_write> tally: array<atomic<i32>>; // [0..63] ile jeszcze zassac, [64] utracone, [65] dodane
 
+@group(0) @binding(11) var<storage, read_write> ride: array<vec2f>;  // o ile czastka juz pojechala razem z pobliskim cialem
+
 struct Spawn { at: vec2f, half: vec2f, v: vec2f, first: u32, count: u32 };
 
 const WF = 4096.0;
@@ -52,6 +54,19 @@ fn free_spot(p: vec2f, s: ptr<function, u32>) -> vec2f {
     return clamp(p, o + 0.05 + 0.25 * roll(s), o + 0.95 - 0.25 * roll(s));
 }
 
+// Predkosc ciala, przy ktorym jest czastka; z odleglosci zanika.
+fn escort(p: vec2f) -> vec2f {
+    let c = vec2i(floor(p));
+    if (!inside(c)) { return vec2f(0.0); }
+    let me = textureLoad(solid_tex, c, 0);
+    if (me.z > 0) { return vec2f(me.xy) * 0.01 / env.cell; }
+    let n = near[at(c)];
+    if (n == NONE) { return vec2f(0.0); }
+    let o = vec2i(i32(n & 0xffffu), i32(n >> 16u));
+    let v = vec2f(textureLoad(solid_tex, o, 0).xy) * 0.01 / env.cell;
+    return v * smoothstep(14.0, 5.0, length(vec2f(o - c)));
+}
+
 // Cialo sie przesunelo: czastka zostaje po swojej stronie sciany, a ta, ktora sciana dogonila, jedzie przed nia.
 @compute @workgroup_size(64)
 fn settle(@builtin(global_invocation_id) id: vec3u) {
@@ -70,19 +85,7 @@ fn settle(@builtin(global_invocation_id) id: vec3u) {
     }
     let c = vec2i(floor(p.xy));
     if (inside(c)) {
-        let me = textureLoad(solid_tex, c, 0);
-        var vs = vec2f(0.0);
-        if (me.z > 0) { vs = vec2f(me.xy); } else {
-            let n = near[at(c)];
-            if (n != NONE) {
-                let o = vec2i(i32(n & 0xffffu), i32(n >> 16u));
-                let far = length(vec2f(o - c));
-                let s = textureLoad(solid_tex, o, 0);
-                let v = vec2f(s.xy) * 0.01 / env.cell * env.carry;
-                if (far < length(v) + 2.0) { vs = vec2f(s.xy); }
-            }
-        }
-        let d = vs * 0.01 / env.cell * env.carry;
+        let d = escort(p.xy) * env.carry - ride[id.x];
         if (any(d != vec2f(0.0))) {
             var a0 = p.xy + d;
             if (hard_at(a0)) { a0 = free_spot(a0, &seed); }
@@ -90,6 +93,7 @@ fn settle(@builtin(global_invocation_id) id: vec3u) {
         }
         if (hard_at(p.xy)) { p = vec4f(free_spot(p.xy, &seed), p.zw); }
     }
+    ride[id.x] = vec2f(0.0);
     // Zasysanie.
     for (var k = 0u; k < env.nsrc; k++) {
         let s = env.src[k];
@@ -126,6 +130,7 @@ fn pour(@builtin(global_invocation_id) id: vec3u) {
     if (n <= 0) { atomicAdd(&spare[0], 1); return; }
     let slot = u32(atomicLoad(&spare[n]));
     parts[slot] = vec4f(p, s.v);
+    ride[slot] = vec2f(0.0);
     twist[slot] = vec4f(0.0);
     atomicAdd(&tally[65], 1);
 }
@@ -203,6 +208,7 @@ fn travel(@builtin(global_invocation_id) id: vec3u) {
     if (p.y < 0.5) {
         // Ponad oknem swiata woda leci swobodnie i wraca.
         p.w += env.g * env.dt;
+        ride[id.x] = vec2f(0.0);
         p = vec4f(p.xy + p.zw * env.dt, p.zw);
         p.x = clamp(p.x, 0.01, f32(env.w) - 0.01);
         parts[id.x] = p;
@@ -217,7 +223,11 @@ fn travel(@builtin(global_invocation_id) id: vec3u) {
     var step_ = mid.v;
     let ms = length(step_);
     if (ms > FAST) { step_ *= FAST / ms; }
-    let q = walk(p.xy, p.xy + step_ * env.dt);
+    // Liczymy w ukladzie pobliskiego ciala: maska przesunie sie dopiero w nastepnej klatce.
+    let vs = escort(p.xy);
+    let lift = vs * env.ride_dt;
+    let q = walk(p.xy, p.xy + (step_ - vs) * env.dt) + lift;
+    ride[id.x] = lift;
     parts[id.x] = vec4f(q, v);
     twist[id.x] = clamp(a.t, vec4f(-200.0), vec4f(200.0));
 }
@@ -250,11 +260,12 @@ fn expose(@builtin(global_invocation_id) id: vec3u) {
     var seed = at(c) * 17u + env.frame * 9277u;
     for (var k = 0; k < need; k++) {
         let p = vec2f(c) + vec2f(f32(k & 1), f32(k >> 1)) * 0.5 + 0.5 * vec2f(roll(&seed), roll(&seed));
-        if (p.y < env.level + wave(p.x, 0.0).x) { continue; }
+        if (p.y < env.level + wave(p.x, 0.0).x + select(0.0, env.spill, o.y == c.y)) { continue; }
         let n = atomicSub(&spare[0], 1);
         if (n <= 0) { atomicAdd(&spare[0], 1); return; }
         let slot = u32(atomicLoad(&spare[n]));
         parts[slot] = vec4f(p, wave(p.x, p.y - env.level).yz);
+        ride[slot] = vec2f(0.0);
         twist[slot] = vec4f(0.0);
         atomicAdd(&tally[65], 1);
     }

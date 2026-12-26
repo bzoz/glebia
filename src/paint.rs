@@ -123,7 +123,7 @@ impl Paint {
     /// Lamana z okraglymi zlaczami.
     pub fn path(&mut self, pts: &[V2], w: f32, c: Col) {
         for q in pts.windows(2) { self.line(q[0], q[1], w, c) }
-        if w > 1.6 { for q in pts { self.disc(q[0], q[1], w / 2.0, c) } }
+        if w > 3.4 { for q in pts { self.disc(q[0], q[1], w / 2.0, c) } }
     }
     pub fn tri(&mut self, a: V2, b: V2, c: V2, s: f32, col: Col) {
         self.push(Shape { ab: [a[0], a[1], b[0], b[1]], geo: [3.0, 0.0, s, 0.0], col, alt: [c[0], c[1], 0.0, 0.0], ..Default::default() });

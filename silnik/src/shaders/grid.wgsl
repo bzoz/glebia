@@ -126,8 +126,9 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
             let share = 1.0 - fa * 2.0;
             if (axis == 1) { v -= (32.0 * min(gas.w, 2.5) + 5.0 * min(gas.x, 1.5) - 3.0 * min(gas.y, 1.5)) * share * env.dt; }
             else if (p.y < env.level && textureLoad(solid_tex, c, 0).z == 0) {
-                let up = clamp((env.level - p.y) / 60.0, 0.0, 1.0);
-                v += (env.wind / env.cell * (0.5 + 0.5 * up) - v) * 0.12 * share * env.dt;
+                // Wiatr niesie tylko dym i pare: puste powietrze jest tu za ciezkie i rozkolysaloby morze.
+                let up = smoothstep(4.0, 60.0, env.level - p.y);
+                v += (env.wind / env.cell * up - v) * 0.5 * min(gas.x + gas.y + gas.z, 1.0) * share * env.dt;
             }
         }
         // Falowanie: przy brzegach okna mocno, w srodku tylko podtrzymuje.
@@ -135,8 +136,9 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
             let d = p.y - env.level;
             if (d > -12.0 && d < 160.0) {
                 let edge = min(p.x, f32(env.w) - p.x);
-                let rate = 0.10 + 3.0 * smoothstep(60.0, 8.0, edge);
-                let want = wave(p.x, d);
+                // Tuz przy brzegu okna woda jest uspokajana, zeby fale nie odbijaly sie od sciany.
+                let rate = 0.30 + 1.2 * smoothstep(60.0, 15.0, edge);
+                let want = wave(p.x, d) * smoothstep(0.0, 50.0, edge);
                 v += (select(want.z, want.y, axis == 0) - v) * (1.0 - exp(-rate * env.dt)) * smoothstep(160.0, 80.0, d);
             }
         }
@@ -189,7 +191,7 @@ fn balance(@builtin(global_invocation_id) id: vec3u) {
     for (var k = 0u; k < env.nsrc; k++) {
         let s = env.src[k];
         if (s.kind > 0.5 && all(abs(vec2f(c) + 0.5 - s.at) <= s.half)) {
-            let lim = 40.0 * bar;
+            let lim = s.kind * bar;
             rhs += s.rate; chi += abs(s.rate) / lim;
             if (s.rate < 0.0) { chi += abs(s.rate) / bar; }
             fed = true;
@@ -197,17 +199,17 @@ fn balance(@builtin(global_invocation_id) id: vec3u) {
     }
     // Zageszczona woda rozchodzi sie, a pustki po bledach zaokraglen sie zamykaja.
     if (!fed) {
-        if (a > 1.04) {
-            let d = min(a - 1.04, 0.6) * env.pull / env.dt;
+        if (a > 1.07) {
+            let d = min(a - 1.07, 0.6) * env.pull / env.dt;
             rhs += d + d / bar * hydro; chi += d / bar;
-        } else if (a < 0.94) {
+        } else if (a < 0.91) {
             var ring = 1.0;
             for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
                 let n = c + vec2i(x, y);
                 if ((x != 0 || y != 0) && !hard(n)) { ring = min(ring, al(n)); }
             } }
             if (ring > 0.55) {
-                let d = (0.94 - a) * env.pull / env.dt;
+                let d = (0.91 - a) * env.pull / env.dt;
                 rhs += -d + d / bar * hydro; chi += d / bar;
             }
         }
