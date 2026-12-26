@@ -28,6 +28,16 @@ pub enum Need {
     Range { hatch: f64, km: f64 },
     /// Dwa udane strzaly w tylu sekundach.
     Pair { hatch: f64, within: f64 },
+    /// Proba glebokosci: ta glebokosc przy tej predkosci [wezly], a kadlub ani razu nie trzeszczy.
+    Proof { depth: f64, knots: f64 },
+    /// Rakiety z windy, ktora ruszyla po wynurzeniu: zasieg, ladunek [kg] i ile sekund od wynurzenia.
+    Deck { count: usize, km: f64, payload: f64, within: f64 },
+    /// Tyle udanych strzalow w tylu sekundach. Pierwszy z tej glebokosci pokrywy, nastepne wolno strzelac o `drift` plycej.
+    Volley { count: usize, hatch: f64, drift: f64, km: f64, within: f64 },
+    /// Pochylenie [stopnie] i odchylka glebokosci [m] przez cala salwe i `SETTLE` sekund po niej, a sama salwa w tylu sekundach.
+    Steady { count: usize, pitch: f64, drift: f64, within: f64 },
+    /// Dowolne kolejne km pod woda w tylu sekundach, na ktorych slychac bylo okret najwyzej z tylu metrow.
+    Passage { km: f64, within: f64, heard: f64 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,14 +66,18 @@ pub struct Order {
     pub budget: f64,
     pub thrifty: f64,
     pub sea: Sea,
+    /// Zamowienie, ktore trzeba zaliczyc wczesniej. „Trzy z kiosku” doszly pozniej i niczego nie zamykaja,
+    /// zeby zapisany postep dalej otwieral to samo.
+    pub after: Option<&'static str>,
     /// Basen prob: makiety, okret na uwiezi z pokrywa na tej glebokosci.
     pub basin: Option<f64>,
 }
 
 /// Progi Oszczedny: najtanszy znaleziony projekt, ktory spelnia liczby celow przy najmniejszym reaktorze 30 MW, poszyciu 12 mm
-/// i zezie z gotowca, plus jedna trzecia roznicy do gotowca, w gore do 5 mln. Najtanszy i gotowiec: 151 i 188, 152 i 187, 159 i 238.
+/// i zezie z gotowca, plus jedna trzecia roznicy do gotowca, w gore do 5 mln. Najtanszy i gotowiec: 151 i 188, 183 i 246 (kiosk),
+/// 152 i 187, 159 i 238, 186 i 310 (cisza), 260 i 377 (osiem), 405 i 535 (szesnascie, do 19,5 w.).
 /// O cenie decyduje reaktor: 1 MW to ok. 1,6 mln razem z maszynownia i krotszym kadlubem.
-pub const ALL: [Order; 3] = [
+pub const ALL: [Order; 7] = [
     Order {
         id: "zanurzenie",
         name: "Pierwsze zanurzenie",
@@ -79,6 +93,24 @@ pub const ALL: [Order; 3] = [
         thrifty: 165.0,
         // Kolysze o 0,6 stopnia, winda wytrzymuje 1,5.
         sea: Sea { wave: Wave { height: 0.8, period: 6.0 }, bottom: 400.0 },
+        after: None,
+        basin: None,
+    },
+    Order {
+        id: "kiosk",
+        name: "Trzy z kiosku",
+        brief: "Rakieta z ładunkiem 1000 kg nie mieści się w kadłubie, więc wystaje w garbie. Na powierzchni okręt jest widoczny, dlatego liczy się każda minuta.",
+        goals: [
+            Goal { text: "Zejdź na 140 m, a kadłub nie trzeszczy", need: Need::Proof { depth: 140.0, knots: 0.0 } },
+            Goal { text: "Wynurz się i wyślij 3 rakiety: 1000 kg na 600 km", need: Need::Deck { count: 3, km: 600.0, payload: 1000.0, within: f64::INFINITY } },
+            Goal { text: "Zmieść trzy starty w 15 min od wynurzenia", need: Need::Deck { count: 3, km: 600.0, payload: 1000.0, within: 900.0 } },
+        ],
+        // Same windy jada 3 razy po 241 s, czyli 12 min 3 s.
+        feat: Goal { text: "Wszystkie trzy starty w 13 min", need: Need::Deck { count: 3, km: 600.0, payload: 1000.0, within: 780.0 } },
+        budget: 265.0,
+        thrifty: 205.0,
+        sea: Sea { wave: Wave { height: 3.0, period: 10.0 }, bottom: 400.0 },
+        after: Some("zanurzenie"),
         basin: None,
     },
     Order {
@@ -95,6 +127,7 @@ pub const ALL: [Order; 3] = [
         budget: 205.0,
         thrifty: 165.0,
         sea: Sea { wave: Wave::CALM, bottom: 100.0 },
+        after: Some("zanurzenie"),
         basin: Some(15.0),
     },
     Order {
@@ -111,6 +144,56 @@ pub const ALL: [Order; 3] = [
         budget: 255.0,
         thrifty: 190.0,
         sea: Sea { wave: Wave { height: 2.5, period: 8.0 }, bottom: 400.0 },
+        after: Some("korek"),
+        basin: None,
+    },
+    Order {
+        id: "cisza",
+        name: "Cisza w cieśninie",
+        brief: "W cieśninie stoją boje nasłuchowe Urzędu Prób. Przepłyń obok nich dość szybko i dość cicho, a potem wystrzel jedną rakietę.",
+        goals: [
+            Goal { text: "Przepłyń pod wodą 20 km w 75 min", need: Need::Passage { km: 20.0, within: 4500.0, heard: f64::INFINITY } },
+            Goal { text: "Przepłyń tak, by nie było Cię słychać z 600 m", need: Need::Passage { km: 20.0, within: 4500.0, heard: 600.0 } },
+            Goal { text: "Wyślij rakietę na 1000 km, pokrywa na 25 m", need: Need::Range { hatch: 25.0, km: 1000.0 } },
+        ],
+        feat: Goal { text: "Ta sama droga po cichu w 60 min", need: Need::Passage { km: 20.0, within: 3600.0, heard: 600.0 } },
+        budget: 335.0,
+        thrifty: 230.0,
+        sea: Sea { wave: Wave { height: 1.5, period: 7.0 }, bottom: 400.0 },
+        after: Some("fala"),
+        basin: None,
+    },
+    Order {
+        id: "osiem",
+        name: "Osiem w rzędzie",
+        brief: "Po każdym strzale do rury wlewa się woda, więc okręt robi się cięższy z jednej strony. Dobierz kolejność i odstęp tak, żeby został na miejscu.",
+        goals: [
+            Goal { text: "Zejdź na 200 m, a kadłub nie trzeszczy", need: Need::Proof { depth: 200.0, knots: 0.0 } },
+            Goal { text: "Wyślij 8 rakiet na 1400 km w 6 min, z 25 m", need: Need::Volley { count: 8, hatch: 25.0, drift: 5.0, km: 1400.0, within: 360.0 } },
+            Goal { text: "W czasie salwy pochylenie do 3°, głębokość ±5 m", need: Need::Steady { count: 8, pitch: 3.0, drift: 5.0, within: f64::INFINITY } },
+        ],
+        // Od dziobu okret pochyla sie o 0,65 stopnia, na zmiane o 0,33. Pompa 0,5 t/s gubi wtedy ponad 5 m nawet przy 12 wezlach.
+        feat: Goal { text: "Cała salwa w 40 s, pochylenie do 0,5°", need: Need::Steady { count: 8, pitch: 0.5, drift: 5.0, within: 40.0 } },
+        budget: 405.0,
+        thrifty: 300.0,
+        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 400.0 },
+        after: Some("cisza"),
+        basin: None,
+    },
+    Order {
+        id: "szesnascie",
+        name: "Szesnaście",
+        brief: "Duży okręt z szesnastoma rakietami. Musi być szybki, wytrzymały i spokojny w czasie długiej salwy.",
+        goals: [
+            Goal { text: "Płyń 20 w. na 210 m, a kadłub nie trzeszczy", need: Need::Proof { depth: 210.0, knots: 20.0 } },
+            Goal { text: "Wyślij 16 rakiet na 2200 km w 10 min, z 30 m", need: Need::Volley { count: 16, hatch: 30.0, drift: 5.0, km: 2200.0, within: 600.0 } },
+            Goal { text: "W czasie salwy trzymaj głębokość ±5 m", need: Need::Steady { count: 16, pitch: f64::INFINITY, drift: 5.0, within: f64::INFINITY } },
+        ],
+        feat: Goal { text: "Przepłyń 20 km w 75 min, słychać najwyżej z 600 m", need: Need::Passage { km: 20.0, within: 4500.0, heard: 600.0 } },
+        budget: 575.0,
+        thrifty: 450.0,
+        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 500.0 },
+        after: Some("osiem"),
         basin: None,
     },
 ];
@@ -124,8 +207,29 @@ pub fn deepest(t: &Trial) -> f64 { t.lost.map_or(t.deepest, |l| l.depth) }
 pub fn from(f: &Flight, hatch: f64) -> bool { f.hatch >= hatch - SLACK }
 pub fn flew(f: &Flight) -> bool { f.phase == Phase::Done(Fate::Flew) }
 
+/// Udane starty z windy: ktory lot i ile sekund od wynurzenia. Winda, ktora ruszyla pod woda, sie nie liczy.
+pub fn deck(t: &Trial) -> Vec<(usize, f64)> {
+    let before = |f: &Flight, e: Event| t.events.iter().rev().find(|q| q.1 == e && q.0 <= f.time).map(|q| q.0);
+    t.flights.iter().enumerate().filter(|(_, f)| flew(f)).filter_map(|(i, f)| { let up = before(f, Event::Surfaced)?; (before(f, Event::Open(f.tube))? >= up).then_some((i, f.time - up)) }).collect()
+}
+/// Cicha droga: najkrotszy i ostatni czas na `km` kilometrach [s], ile km cicho ma okret teraz za soba, z ilu metrow go slychac.
+#[derive(Clone, Copy, Debug)]
+pub struct Way { pub best: f64, pub last: f64, pub run: f64, pub now: f64, pub up: bool }
+pub fn passage(t: &Trial, km: f64, heard: f64) -> Way {
+    let n = (km * 1e3 / LEG).round() as usize;
+    let mut w = Way { best: f64::INFINITY, last: f64::INFINITY, run: 0.0, now: 0.0, up: false };
+    let mut start = 0;
+    for (i, q) in t.trail.iter().enumerate() {
+        if i >= start + n { w.last = q.time - t.trail[i - n].time; w.best = w.best.min(w.last) }
+        if q.up || q.heard > heard { start = i + 1; w.last = f64::INFINITY }
+        (w.now, w.up) = (q.heard, q.up);
+    }
+    w.run = ((t.x - start as f64 * LEG) / 1e3).max(0.0);
+    w
+}
+
 impl Need {
-    /// Stan celu wprost z proby. Tanie, mozna wolac w kazdej klatce.
+    /// Stan celu wprost z proby; `Proof` patrzy na biezaca chwile, reszta na caly zapis. Tanie, mozna wolac w kazdej klatce.
     pub fn state(&self, t: &Trial) -> State {
         let lift = t.project.tubes().is_some_and(|q| q.2.launch == Launch::Lift);
         let up = t.surfaced() && t.flooded() < 0.02 && t.crushed.is_none();
@@ -193,6 +297,57 @@ impl Need {
                     _ => doing(0.0, format!("od ostatniego strzału minęło {}", clock(t.time - last))),
                 }
             }
+            Need::Proof { depth, knots } => {
+                let d = deepest(t);
+                if t.seen(Event::Creak) { return doing(0.0, format!("kadłub trzeszczy od {} m", num(CREAK * t.sheet.crush, 0))) }
+                let there = t.depth >= depth - SLACK;
+                // Wskaznik pokazuje pelne wezly.
+                if there && t.v >= (knots - 0.5) * KNOT { return State::Done }
+                if there { return doing(0.5 + 0.5 * t.v / KNOT / knots, format!("{} w. z {}", num(t.v / KNOT, 0), num(knots, 0))) }
+                if d < t.sheet.outer { State::Todo } else { doing(if knots > 0.0 { 0.5 } else { 1.0 } * t.depth.max(0.0) / depth, format!("{} m z {}", num(t.depth.max(0.0), 0), num(depth, 0))) }
+            }
+            Need::Deck { count, km, payload, within } => {
+                if !lift { return State::Todo }
+                let far = t.sheet.rocket.range;
+                let good = deck(t).into_iter().filter(|q| q.1 <= within).count();
+                if t.flights.iter().any(flew) {
+                    if far < km { return doing(0.0, format!("zasięg {} km z {}", num(far, 0), num(km, 0))) }
+                    if t.project.rocket.payload < payload { return doing(0.0, format!("ładunek {} kg z {}", num(t.project.rocket.payload, 0), num(payload, 0))) }
+                    if good >= count { return State::Done }
+                }
+                let Some(up) = t.events.iter().rev().find(|e| e.1 == Event::Surfaced).map(|e| e.0) else { return State::Todo };
+                let left = within - (t.time - up);
+                if left < 0.0 { return doing(0.0, format!("minęło {} od wynurzenia", clock(t.time - up))) }
+                doing(good as f64 / count as f64, if within.is_finite() { format!("{good} z {count}, zostało {}", clock(left)) } else { format!("{good} z {count}") })
+            }
+            Need::Volley { count, hatch, drift, km, within } => {
+                let far = t.sheet.rocket.range;
+                let good: Vec<&Flight> = t.flights.iter().filter(|f| flew(f) && !lift && from(f, hatch - drift)).collect();
+                if !good.is_empty() && far < km { return doing(0.0, format!("zasięg {} km z {}", num(far, 0), num(km, 0))) }
+                if good.windows(count).any(|q| from(q[0], hatch) && q[count - 1].time - q[0].time <= within) { return State::Done }
+                let Some(first) = t.flights.iter().find(|f| from(f, hatch)) else { return sink(hatch) };
+                let left = within - (t.time - first.time);
+                doing(good.len() as f64 / count as f64, if left >= 0.0 && good.len() < count { format!("{} z {count}, zostało {}", good.len(), clock(left)) } else { format!("{} z {count} na czas", good.iter().filter(|f| f.time - first.time <= within).count()) })
+            }
+            Need::Steady { count, pitch, drift, within } => {
+                let q = &t.swing;
+                let (deg, off) = (q.pitch.to_degrees(), q.drift());
+                if q.shots == 0 || lift { return State::Todo }
+                if deg > pitch { return doing(0.0, format!("pochylenie {}°, wolno {}°", num(deg, 1), num(pitch, if pitch < 1.0 { 1 } else { 0 }))) }
+                if off > drift { return doing(0.0, format!("głębokość zmieniła się o {} m, wolno {}", num(off, 1), num(drift, 0))) }
+                if q.last - q.first > within { return doing(0.0, format!("salwa trwa już {} s, wolno {}", num(q.last - q.first, 0), num(within, 0))) }
+                if q.shots >= count && t.time - q.last >= SETTLE { return State::Done }
+                doing(0.9 * q.shots as f64 / count as f64, format!("{} z {count}, pochylenie {}°, głębokość ±{} m", q.shots.min(count), num(deg, 1), num(off, 1)))
+            }
+            Need::Passage { km, within, heard } => {
+                let q = passage(t, km, heard);
+                if q.best <= within { return State::Done }
+                if t.trail.len() < 2 { return State::Todo }
+                if q.up { return doing(0.0, "płyń pod wodą".into()) }
+                if q.now > heard { return doing(0.0, format!("słychać Cię z {} m, wolno z {}", num(q.now, 0), num(heard, 0))) }
+                if q.run >= km { return doing(0.9 * within / q.last, format!("ostatnie {} km w {} min, trzeba w {}", num(km, 0), num((q.last / 60.0).ceil(), 0), num(within / 60.0, 0))) }
+                doing(0.99 * q.run / km, format!("{} km z {}, teraz {} w.", num(q.run, 1), num(km, 0), num(t.v / KNOT, 1)))
+            }
         }
     }
 }
@@ -215,6 +370,47 @@ impl Order {
                 let _ = p.balance();
                 p
             }
+            "kiosk" => Project::base(
+                self.name,
+                Hull { diameter: 8.0, length: 60.0, plate: 0.026, steel: Steel::A, gap: 0.0, bulkheads: 5 },
+                70.0,
+                Grade::Light,
+                (1, 3, Tube { launch: Launch::Lift, wet: false, pressure: 300.0 }),
+                Rocket { diameter: 1.3, stages: vec![Stage { fuel: Fuel::Liquid1, length: 6.6, burn: 90.0 }], payload: 1000.0, fuel_at_sea: false },
+                [20.0, 0.2, 15.0, 60.0],
+            ),
+            "cisza" => {
+                let u = Project::under();
+                let mut p = Project::base(
+                    self.name,
+                    Hull { diameter: 8.5, length: 68.0, plate: 0.028, steel: Steel::A, gap: 0.0, bulkheads: 5 },
+                    70.0,
+                    Grade::Standard,
+                    (1, 2, Tube { launch: Launch::Air, wet: false, pressure: 700.0 }),
+                    u.rocket,
+                    [40.0, 0.3, 15.0, 60.0],
+                );
+                p.boat.big_sonar = true;
+                p.boat.propeller = Propeller::Skewed;
+                let _ = p.balance();
+                p
+            }
+            "osiem" => {
+                let mut p = Project::base(
+                    self.name,
+                    Hull { diameter: 9.0, length: 71.0, plate: 0.026, steel: Steel::B, gap: 0.0, bulkheads: 6 },
+                    70.0,
+                    Grade::Standard,
+                    (2, 4, Tube { launch: Launch::Air, wet: false, pressure: 800.0 }),
+                    Rocket { diameter: 1.37, stages: vec![Stage { fuel: Fuel::Solid1, length: 4.0, burn: 55.0 }, Stage { fuel: Fuel::Solid1, length: 1.8, burn: 60.0 }], payload: 600.0, fuel_at_sea: false },
+                    [80.0, 0.5, 15.0, 100.0],
+                );
+                p.boat.hover = true;
+                p.salvo.gap = 45.0;
+                let _ = p.balance();
+                p
+            }
+            "szesnascie" => Project::sixteen(),
             _ => Project::under(),
         }
     }
@@ -295,8 +491,8 @@ impl Progress {
     fn mark(&self, id: &str) -> Option<&Mark> { self.marks.iter().find(|m| m.id == id) }
     pub fn medals(&self, i: usize) -> Medals { ALL.get(i).and_then(|o| self.mark(o.id)).map_or(Medals::default(), |m| m.medals) }
     pub fn best(&self, i: usize) -> Option<f64> { ALL.get(i).and_then(|o| self.mark(o.id)).and_then(|m| m.best) }
-    /// Zamowienie jest otwarte, gdy poprzednie jest zaliczone.
-    pub fn open(&self, i: usize) -> bool { i < ALL.len() && (i == 0 || self.medals(i - 1).passed || self.medals(i).passed) }
+    /// Zamowienie jest otwarte, gdy zaliczone jest to z pola `after`.
+    pub fn open(&self, i: usize) -> bool { ALL.get(i).is_some_and(|o| self.medals(i).passed || o.after.is_none_or(|a| self.mark(a).is_some_and(|m| m.medals.passed))) }
     /// Pierwsze otwarte zamowienie bez medalu Zaliczone.
     pub fn next(&self) -> Option<usize> { (0..ALL.len()).find(|i| self.open(*i) && !self.medals(*i).passed) }
     /// Dopisuje wynik podejscia i mowi, czy cos sie zmienilo (wtedy trzeba zapisac).

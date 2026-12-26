@@ -40,7 +40,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     let x = (w - wide) / 2.0;
     let mut y = y0 + 38.0 * s;
     u.text(x + 4.0 * s, y, "Zadania od Urzędu Prób", 21.0, Bold, u.l.text);
-    y = u.p.wrap(x + 4.0 * s, y + 25.0 * s, wide - 8.0 * s, "Najpierw strzały z powierzchni, potem spod wody. Każde zadanie zaliczysz różnymi okrętami.", 14.5 * s, u.l.sub) + 6.0 * s;
+    y = u.p.wrap(x + 4.0 * s, y + 25.0 * s, wide - 8.0 * s, "Od pierwszego zanurzenia do salwy szesnastu rakiet. Każde zadanie zaliczysz różnymi okrętami.", 14.5 * s, u.l.sub) + 6.0 * s;
     for (i, o) in ALL.iter().enumerate() {
         let (open, on, m) = (a.progress.open(i), a.order == Some(i), a.progress.medals(i));
         let inner = wide - 36.0 * s;
@@ -51,7 +51,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
         u.p.frame(x, y, wide, high, 10.0 * s, if on { 2.0 } else { 1.0 } * s, if on { ACCENT } else { u.l.edge });
         u.text(tx, y + 33.0 * s, &format!("{}. {}", i + 1, o.name), 18.0, Bold, if open { u.l.text } else { u.l.sub });
         if !open {
-            u.right(x + wide - 18.0 * s, y + 33.0 * s, "zalicz poprzednie", 13.0, Regular, u.l.sub);
+            u.right(x + wide - 18.0 * s, y + 33.0 * s, &format!("najpierw {}", o.after.and_then(|a| ALL.iter().find(|q| q.id == a)).map_or("poprzednie", |q| q.name)), 13.0, Regular, u.l.sub);
             y += high + 12.0 * s;
             continue;
         }
@@ -115,7 +115,11 @@ pub fn card(u: &mut Ui, v: &View, q: &Report, w: f32, h: f32) -> Option<Choice> 
     let hint = if verdict.is_some() { String::new() } else { q.hint.clone() };
     let count = |u: &mut Ui, t: &str| if t.is_empty() { 0.0 } else { u.p.lines(t, 15.0 * s, inner) as f32 };
     let (n, k) = (count(u, &text), count(u, &hint));
-    let shots: Vec<_> = q.shots.iter().rev().take(3).rev().collect();
+    // Salwa miesci sie w jednym wierszu, a pod nim sa tylko rakiety, ktore zawiodly.
+    let volley = q.shots.len() > 3;
+    let flew = q.shots.iter().filter(|l| l.range.is_some()).count();
+    let mut shots: Vec<(String, String)> = q.shots.iter().filter(|l| !volley || l.range.is_none() && l.fate.is_some()).take(3).map(|l| (format!("Rakieta {}", l.tube + 1), l.text.clone())).collect();
+    if volley { shots.insert(0, ("Udane strzały".into(), format!("{flew} z {}", q.shots.len()))) }
     let high = (58.0 + 21.0 * (n + k) + if k > 0.0 { 8.0 } else { 0.0 } + if v.run.is_some() { 34.0 } else { 0.0 } + 22.0 * (2 + shots.len()) as f32 + 74.0) * s;
     let (x, y) = ((w - wide) / 2.0, ((h - high) / 2.0).max(60.0 * s));
     u.p.rect(x, y, wide, high, 12.0 * s, u.l.back);
@@ -129,7 +133,7 @@ pub fn card(u: &mut Ui, v: &View, q: &Report, w: f32, h: f32) -> Option<Choice> 
     u.row(tx, c, inner, "Największa głębokość", &format!("{} m, {}% do zgniecenia", num(q.deepest, 0), num(100.0 * q.share, 0)), u.l.text);
     c += 22.0 * s;
     u.row(tx, c, inner, "Zużyte powietrze", &format!("{}% butli", num(100.0 * q.air / q.bottles.max(1.0), 0)), u.l.text);
-    for l in shots { c += 22.0 * s; u.row(tx, c, inner, &format!("Rakieta {}", l.tube + 1), &l.text, u.l.text) }
+    for (n, t) in &shots { c += 22.0 * s; u.row(tx, c, inner, n, t, u.l.text) }
     let (bw, by) = ((inner - 10.0 * s) / 2.0, y + high - 54.0 * s);
     let (l, r) = ([tx, by, bw, 40.0 * s], [tx + bw + 10.0 * s, by, bw, 40.0 * s]);
     if won {

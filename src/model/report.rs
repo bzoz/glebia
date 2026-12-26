@@ -1,7 +1,7 @@
 //! Raport po probie: jedno zdanie o przyczynie, jedna wskazowka i liczby. Granice (predkosc, cisnienie, glebokosc)
 //! szuka sie powtarzajac ten sam strzal w modelu (`Trial::again`), wiec zgadzaja sie z proba, a nie z tabela.
 
-use super::{boat::Owner, order::*, trial::*, *};
+use super::{boat::{self, Owner}, order::*, trial::*, *};
 use crate::ui::num;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +78,8 @@ fn edge(mut good: f64, mut bad: f64, f: impl Fn(f64) -> bool) -> f64 {
     good
 }
 fn device(t: &Trial, f: fn(&DeviceKind) -> bool) -> Option<Owner> { t.project.boat.bilge.iter().find(|q| f(&q.kind)).map(|q| Owner::Device(q.id)) }
-fn tubes(t: &Trial) -> Option<Owner> { t.project.boat.sections.iter().find(|s| matches!(s.kind, SectionKind::Tubes { .. })).map(|s| Owner::Section(s.id)) }
+fn section(t: &Trial, f: fn(&SectionKind) -> bool) -> Option<Owner> { t.project.boat.sections.iter().find(|s| f(&s.kind)).map(|s| Owner::Section(s.id)) }
+fn tubes(t: &Trial) -> Option<Owner> { section(t, |k| matches!(k, SectionKind::Tubes { .. })) }
 fn bottles(t: &Trial) -> Option<Owner> { device(t, |k| matches!(k, DeviceKind::Air { .. })) }
 fn lead(t: &Trial) -> Option<Owner> { device(t, |k| matches!(k, DeviceKind::Lead { .. })) }
 fn good(f: &Flight) -> bool { matches!(f.phase, Phase::Done(Fate::Flew | Fate::Splash)) }
@@ -292,6 +293,70 @@ fn lack(t: &Trial, need: Need) -> Why {
             let good: Vec<f64> = t.flights.iter().filter(|f| flew(f) && from(f, hatch)).map(|f| f.time).collect();
             if let [.., a, b] = good[..] { return w(None, format!("Drugi strzał padł po {} s, a trzeba najwyżej {}.", num(b - a, 0), num(within, 0)), "Odpal obie rakiety salwą.".into()) }
             shallow(hatch).unwrap_or_else(|| w(None, format!("Udany był {} z 2 strzałów.", good.len()), "Odpal obie rakiety salwą.".into()))
+        }
+        Need::Proof { depth, knots } => {
+            if t.seen(Event::Creak) { return w(Some(Owner::Hull), format!("Kadłub zaczął trzeszczeć na {}, a ma być cicho do {}.", m(CREAK * t.sheet.crush), num(depth, 0)), format!("Daj {} mm poszycia.", plate(t, depth, 1.0 / CREAK))) }
+            if deepest(t) < depth - SLACK { return w(None, format!("Okręt zszedł na {}, a trzeba na {}.", m(deepest(t).max(0.0)), num(depth, 0)), "Ustaw większą głębokość.".into()) }
+            let most = t.sheet.speed / KNOT;
+            if most < knots - 0.5 { return w(section(t, |k| matches!(k, SectionKind::Reactor { .. })), format!("Okręt płynie najwyżej {} w., a trzeba {}.", num(most, 0), num(knots, 0)), "Daj mocniejszy reaktor.".into()) }
+            w(None, format!("Na {} okręt płynął za wolno, a trzeba {} w.", m(depth), num(knots, 0)), "Zejdź na tę głębokość z pełną prędkością.".into())
+        }
+        Need::Deck { count, km, payload, within } => {
+            if t.project.tubes().is_none_or(|q| q.2.launch != Launch::Lift) { return w(tubes(t), "Rakiety mają startować z windy, a okręt jej nie ma.".into(), "Zmień rodzaj wyrzutni na windę.".into()) }
+            if t.tubes.len() < count { return w(tubes(t), format!("Okręt ma za mało wyrzutni: {} z {count}.", t.tubes.len()), "Dodaj kolumny wyrzutni.".into()) }
+            if t.project.rocket.payload < payload { return w(tubes(t), format!("Rakieta niesie {} kg, a trzeba {}.", num(t.project.rocket.payload, 0), num(payload, 0)), "Zwiększ ładunek i sprawdź zasięg.".into()) }
+            if far < km { return short(km) }
+            let good = deck(t);
+            if good.len() < count {
+                if t.flights.len() > good.len() { return w(None, format!("Po wynurzeniu ruszyło {} z {count} rakiet.", good.len()), "Winda musi ruszyć dopiero na powierzchni.".into()) }
+                return if t.flights.is_empty() { none() } else { w(None, format!("Wystartowały {} z {count} rakiet.", good.len()), "Odpal następne.".into()) };
+            }
+            w(None, format!("Ostatnia rakieta wystartowała {} min po wynurzeniu, a trzeba w {}.", num(good[count - 1].1 / 60.0, 1), num(within / 60.0, 0)), "Odpal całą salwę zaraz po wynurzeniu.".into())
+        }
+        Need::Volley { count, hatch, drift, km, within } => {
+            if t.tubes.len() < count { return w(tubes(t), format!("Okręt ma za mało wyrzutni: {} z {count}.", t.tubes.len()), "Dodaj kolumny albo drugi rząd.".into()) }
+            if far < km { return short(km) }
+            let good: Vec<&Flight> = t.flights.iter().filter(|f| flew(f) && from(f, hatch - drift)).collect();
+            if t.flights.is_empty() { return none() }
+            if good.len() < count { return shallow(hatch - drift).unwrap_or_else(|| w(None, format!("Poleciało {} z {count} rakiet.", good.len()), "Odpal wszystkie jedną salwą.".into())) }
+            let took = good[good.len() - 1].time - good[good.len() - count].time;
+            if took > within { return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(took, 0), num(within, 0)), format!("Ustaw odstęp najwyżej {} s.", num(down(within / (count - 1) as f64, 5.0), 0))) }
+            shallow(hatch).unwrap_or_else(none)
+        }
+        Need::Steady { count, pitch, drift, within } => {
+            let q = &t.swing;
+            let (deg, off) = (q.pitch.to_degrees(), q.drift());
+            if q.shots == 0 { return none() }
+            if deg > pitch { return w(None, format!("W czasie salwy okręt pochylił się o {}°, a wolno o {}°.", num(deg, 1), num(pitch, if pitch < 1.0 { 1 } else { 0 })), "Zmień kolejność strzałów albo wydłuż odstęp.".into()) }
+            if off > drift {
+                let comp = device(t, |k| matches!(k, DeviceKind::Compensation { .. }));
+                return w(comp, format!("W czasie salwy głębokość zmieniła się o {}, a wolno o {}.", m(off), num(drift, 0)), if t.v < 2.0 { "Płyń 4 w. lub szybciej, wtedy pomagają stery. Możesz też wydłużyć odstęp.".into() } else if q.low - q.depth >= off { "Wydłuż odstęp albo daj mocniejszą pompę kompensacji.".into() } else { "Płyń odrobinę szybciej, wtedy pomagają stery.".into() });
+            }
+            if q.last - q.first > within { return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(q.last - q.first, 0), num(within, 0)), "Ustaw krótszy odstęp.".into()) }
+            w(None, format!("Salwa miała {} z {count} strzałów.", q.shots.min(count)), if q.shots < count { "Odpal wszystkie rakiety jedną salwą.".into() } else { format!("Poczekaj {} s, aż okręt się uspokoi.", num(SETTLE, 0)) })
+        }
+        Need::Passage { km, within, heard } => {
+            let way = passage(t, km, heard);
+            let pace = km * 1e3 / within;
+            let speed = num(up(pace / KNOT, 0.1), 1);
+            if t.trail.len() < 2 { return w(None, "Okręt nie wypłynął jeszcze w cieśninę.".into(), format!("Płyń co najmniej {speed} w.")) }
+            // Co slychac najdalej przy potrzebnej predkosci na najwiekszej glebokosci, na ktorej okret byl.
+            let depth = if t.surfaced() { deepest(t) } else { t.depth };
+            let parts = t.sheet.noise(&t.project, pace, depth);
+            let far = boat::heard(boat::total(&parts));
+            if way.now > heard && far > heard {
+                let loud = (0..4).max_by(|a, b| parts[*a].1.total_cmp(&parts[*b].1)).unwrap_or(0);
+                let (owner, hint) = match loud {
+                    0 => (section(t, |k| matches!(k, SectionKind::Reactor { .. })), "Najgłośniejsze są pompy reaktora. Weź cichszy reaktor."),
+                    1 => (section(t, |k| matches!(k, SectionKind::Engine { .. })), "Najgłośniejsza jest maszynownia. Weź cichszą."),
+                    2 => (Some(Owner::Hull), "Najgłośniej szumi woda na kadłubie. Zmniejsz go albo usuń garb."),
+                    _ => (None, "Najgłośniejsza jest śruba. Zejdź głębiej, wtedy przestanie się pienić."),
+                };
+                return w(owner, format!("Przy {speed} w. okręt słychać z {}, a wolno z {}.", m(far), num(heard, 0)), hint.into());
+            }
+            if way.now > heard { return w(None, format!("Okręt płynął {} w. i było go słychać z {}.", num(t.v / KNOT, 1), m(way.now)), format!("Płyń ok. {speed} w.")) }
+            if way.last.is_finite() { return w(None, format!("Ostatnie {} km zajęło {} min, a trzeba w {}.", num(km, 0), num((way.last / 60.0).ceil(), 0), num(within / 60.0, 0)), format!("Płyń co najmniej {speed} w.")) }
+            w(None, format!("Okręt przepłynął cicho {} km z {}.", num(way.run, 1), num(km, 0)), format!("Płyń dalej, co najmniej {speed} w."))
         }
     }
 }

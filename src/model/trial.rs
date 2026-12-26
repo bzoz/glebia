@@ -6,6 +6,10 @@ const DT: f64 = 0.02;
 /// Od jakiej czesci glebokosci zgniecenia kadlub trzeszczy i od jakiej cieknie.
 pub const CREAK: f64 = 0.7;
 pub const LEAK: f64 = 0.9;
+/// Tyle sekund po ostatnim strzale liczy sie jeszcze przechyl i glebokosc salwy. Dluzsza przerwa zaczyna nowa salwe.
+pub const SETTLE: f64 = 60.0;
+/// Co ile metrow drogi zapisuje sie slad.
+pub const LEG: f64 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sea { pub wave: Wave, pub bottom: f64 }
@@ -88,6 +92,19 @@ pub struct Lost {
     pub heavy: f64,
 }
 
+/// Sto metrow drogi: kiedy okret na nie wplynal, z ilu metrow bylo go najdalej slychac i czy wystawal nad wode.
+#[derive(Clone, Copy, Debug)]
+pub struct Leg { pub time: f64, pub heard: f64, pub up: bool }
+
+/// Ostatnia salwa: ile strzalow, pierwszy i ostatni [s], glebokosc osi na poczatku i jej skrajne wartosci [m],
+/// najwieksze pochylenie bez kolysania fali [rad].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Swing { pub shots: usize, pub first: f64, pub last: f64, pub depth: f64, pub low: f64, pub high: f64, pub pitch: f64 }
+impl Swing {
+    /// Najwieksza odchylka glebokosci [m].
+    pub fn drift(&self) -> f64 { (self.low - self.depth).max(self.depth - self.high) }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Open(usize), Fired(usize), Broached(usize), Ignited(usize), Ended(usize, Fate) }
 
@@ -141,6 +158,9 @@ pub struct Trial {
     /// Najwieksza glebokosc, jaka zadal gracz, zanim kadlub pekl.
     pub aimed: f64,
     pub lost: Option<Lost>,
+    /// Slad drogi od portu, wpis `i` to metry od `i * LEG`.
+    pub trail: Vec<Leg>,
+    pub swing: Swing,
 }
 
 impl Trial {
@@ -183,6 +203,8 @@ impl Trial {
             used: 0.0,
             aimed: 0.0,
             lost: None,
+            trail: vec![],
+            swing: Swing::default(),
             project: project.clone(),
             sheet,
         };
@@ -221,7 +243,7 @@ impl Trial {
         for (h, r) in self.holds.iter().zip(&s.rooms) { sum = (sum.0 + h.water, sum.1 + h.water * (r.bow + r.stern) / 2.0) }
         sum
     }
-    fn bore(&self) -> f64 { std::f64::consts::PI * self.sheet.tube[0].powi(2) / 4.0 * self.sheet.tube[1] }
+    pub fn bore(&self) -> f64 { std::f64::consts::PI * self.sheet.tube[0].powi(2) / 4.0 * self.sheet.tube[1] }
     /// Powietrze na jeden wyrzut tym nadcisnieniem [bar m3].
     pub fn need(&self, over: f64) -> f64 { (pressure(self.hatch()) + over) / 100.0 * self.bore() }
     /// Woda, ktora wypelni rure po strzale [t].
@@ -280,6 +302,18 @@ impl Trial {
         let mut flights = std::mem::take(&mut self.flights);
         for f in &mut flights { self.fly(f) }
         self.flights = flights;
+        self.track();
+    }
+
+    /// Zapisuje slad drogi i ruch okretu w czasie salwy.
+    fn track(&mut self) {
+        let q = &mut self.swing;
+        if q.shots > 0 && self.time - q.last <= SETTLE && self.crushed.is_none() { (q.low, q.high, q.pitch) = (q.low.max(self.depth), q.high.min(self.depth), q.pitch.max(self.pitch.abs())) }
+        // Predkosc zmienia sie wolno, wystarczy sluchac piec razy na sekunde.
+        if self.fixed || (self.time / DT).round() as u64 % 10 != 0 { return }
+        let (heard, up) = (heard(total(&self.noise())), self.hatch() < 0.0);
+        while self.trail.len() as f64 * LEG <= self.x { self.trail.push(Leg { time: self.time, heard, up }) }
+        if let Some(q) = self.trail.last_mut() { (q.heard, q.up) = (q.heard.max(heard), q.up || up) }
     }
 
     fn tanks(&mut self) {
@@ -453,6 +487,8 @@ impl Trial {
         let x = self.sheet.tubes[i];
         let mut f = Flight { over: 0.0, ..self.shot(i) };
         self.say(Event::Fired(i));
+        if self.swing.shots == 0 || self.time - self.swing.last > SETTLE + 1.0 { self.swing = Swing { first: self.time, depth: self.depth, low: self.depth, high: self.depth, ..Default::default() } }
+        (self.swing.shots, self.swing.last) = (self.swing.shots + 1, self.time);
         if tube.launch == Launch::Lift {
             // Rakieta stoi na stole nad pokladem.
             f.y = -self.hatch() + s.length / 2.0;

@@ -1,9 +1,12 @@
 //! Zamowienia i raport: kazde zamowienie da sie zaliczyc dwoma projektami, a raport podaje prawdziwa przyczyne.
 use glebia::model::{boat::*, order::*, report::*, trial::*, *};
 
+/// Numer zamowienia na liscie.
+fn nr(id: &str) -> usize { ALL.iter().position(|o| o.id == id).unwrap() }
+
 struct Try { t: Trial, run: Run }
 impl Try {
-    fn new(i: usize, p: &Project) -> Try { let o = &ALL[i]; Try { t: o.trial(p), run: Run::new(o) } }
+    fn new(id: &str, p: &Project) -> Try { let o = &ALL[nr(id)]; Try { t: o.trial(p), run: Run::new(o) } }
     /// Plynie, az `end` albo minie czas; pyta o cele jak ekran, 30 razy na sekunde.
     fn go(&mut self, secs: f64, end: impl Fn(&Trial) -> bool) -> bool {
         let to = self.t.time + secs;
@@ -34,19 +37,19 @@ fn build(mut p: Project, heat: f64, diameter: f64, mm: f64) -> Project {
 }
 fn pressure_of(p: &mut Project, kpa: f64) { p.tubes_mut().unwrap().2.pressure = kpa }
 fn first(p: &Project, deep: f64) -> Try {
-    let mut q = Try::new(0, p);
+    let mut q = Try::new("zanurzenie", p);
     q.dive(deep, 2.0);
     q.surface();
     q.shoot(0);
     q
 }
 fn cork(p: &Project) -> Try {
-    let mut q = Try::new(1, p);
+    let mut q = Try::new("korek", p);
     for _ in 0..3 { q.shoot(0); q.t.reload() }
     q
 }
 fn wave(p: &Project, hatch: f64, v: f64) -> Try {
-    let mut q = Try::new(2, p);
+    let mut q = Try::new("fala", p);
     assert!(q.hatch(hatch, v), "{}", q.t.depth);
     q.t.salvo();
     q.rest();
@@ -55,7 +58,7 @@ fn wave(p: &Project, hatch: f64, v: f64) -> Try {
 
 #[test]
 fn pierwsze_zanurzenie() {
-    let q = first(&ALL[0].starter(), 60.0);
+    let q = first(&ALL[nr("zanurzenie")].starter(), 60.0);
     assert_eq!(q.medals(), Medals { passed: true, thrifty: false, feat: false });
     assert_eq!(q.report().cause, Cause::Good);
     // Maly reaktor: Oszczedny. Grubsze poszycie: Popis w tym samym budzecie.
@@ -66,7 +69,7 @@ fn pierwsze_zanurzenie() {
 }
 #[test]
 fn korek() {
-    let p = ALL[1].starter();
+    let p = ALL[nr("korek")].starter();
     let s = p.sheet();
     println!("Korek: cena {:.1} luz {:.1} {:?}", s.price, s.free, s.notes);
     assert!(s.notes.is_empty() && s.trim.abs() < 0.01);
@@ -77,7 +80,7 @@ fn korek() {
     pressure_of(&mut p, 350.0);
     assert_eq!(cork(&p).medals(), Medals { passed: true, thrifty: true, feat: true });
     // Dwa skoki to za malo, a cisnienie za male daje podpowiedz, ktora dziala.
-    let mut q = Try::new(1, &p);
+    let mut q = Try::new("korek", &p);
     for _ in 0..2 { q.shoot(0); q.t.reload() }
     assert!(q.run.goals[1].done() && !q.run.done());
     pressure_of(&mut p, 250.0);
@@ -89,7 +92,7 @@ fn korek() {
 }
 #[test]
 fn spod_fali() {
-    let q = wave(&ALL[2].starter(), 25.0, 1.0);
+    let q = wave(&ALL[nr("fala")].starter(), 25.0, 1.0);
     assert_eq!(q.medals(), Medals { passed: true, thrifty: false, feat: false });
     assert_eq!(q.report().cause, Cause::Good);
     let q = wave(&build(Project::under(), 32.0, 7.5, 18.0), 25.0, 1.0);
@@ -99,7 +102,7 @@ fn spod_fali() {
 }
 #[test]
 fn strzal_z_powierzchni_nie_zalicza() {
-    let mut q = Try::new(2, &Project::under());
+    let mut q = Try::new("fala", &Project::under());
     q.t.salvo();
     q.rest();
     assert!(q.t.flights.iter().all(|f| f.phase == Phase::Done(Fate::Flew)), "{:?}", q.t.flights);
@@ -111,7 +114,7 @@ fn strzal_z_powierzchni_nie_zalicza() {
 }
 #[test]
 fn drugi_strzal_za_pozno() {
-    let mut q = Try::new(2, &Project::under());
+    let mut q = Try::new("fala", &Project::under());
     q.hatch(25.0, 1.0);
     q.shoot(0);
     q.go(60.0, |_| false);
@@ -131,7 +134,7 @@ fn drogi_projekt_bez_medali() {
 }
 #[test]
 fn zaliczony_cel_zostaje() {
-    let mut q = Try::new(0, &Project::first());
+    let mut q = Try::new("zanurzenie", &Project::first());
     q.dive(30.0, 2.0);
     println!("{:?}", q.run.goals);
     assert!((0.5..0.6).contains(&q.run.goals[0].share()) && q.run.goals[1] == State::Todo);
@@ -183,7 +186,7 @@ fn raport_za_slaby_wyrzut() {
 #[test]
 fn raport_zgniecenie_i_przeciek() {
     let p = Project::under();
-    let mut q = Try::new(2, &p);
+    let mut q = Try::new("fala", &p);
     (q.t.orders.depth, q.t.orders.speed) = (300.0, 5.0);
     q.go(900.0, |t| t.crushed.is_some());
     q.go(200.0, |_| false);
@@ -194,7 +197,7 @@ fn raport_zgniecenie_i_przeciek() {
     let mm = number(&r.hint, 2);
     assert!(crush(Steel::A, mm / 1e3, 8.0) / 1.5 >= 300.0 && crush(Steel::A, (mm - 1.0) / 1e3, 8.0) / 1.5 < 300.0, "{mm}");
 
-    let mut q = Try::new(0, &Project::first());
+    let mut q = Try::new("zanurzenie", &Project::first());
     q.t.orders.depth = 149.0;
     q.t.orders.speed = 5.0;
     q.go(900.0, |t| t.events.iter().any(|e| matches!(e.1, Event::Leak(_))));
@@ -206,7 +209,7 @@ fn raport_opadl_po_salwie() {
     let mut p = Project::sixteen();
     for q in &mut p.boat.bilge { if let DeviceKind::Compensation { pump, .. } = &mut q.kind { *pump = 0.1 } }
     p.salvo.gap = 5.0;
-    let mut t = Trial::new(&p, ALL[2].sea);
+    let mut t = Trial::new(&p, ALL[nr("fala")].sea);
     t.sea.bottom = 1000.0;
     t.submerge(40.0);
     t.orders.speed = 0.0;
@@ -224,7 +227,7 @@ fn raport_brak_powietrza() {
     let r = wave(&p, 25.0, 1.0).report();
     assert_eq!((r.cause, r.owner), (Cause::NoAir, Some(Owner::Device(12))));
     // Powietrze wydane na szasowanie w glebi.
-    let mut q = Try::new(2, &p);
+    let mut q = Try::new("fala", &p);
     q.dive(120.0, 2.0);
     q.t.orders.blow = true;
     q.go(120.0, |_| false);
@@ -233,12 +236,12 @@ fn raport_brak_powietrza() {
 }
 #[test]
 fn raport_winda_przechyl_i_silnik() {
-    let mut q = Try::new(0, &Project::first());
+    let mut q = Try::new("zanurzenie", &Project::first());
     q.dive(30.0, 1.0);
     q.shoot(0);
     assert_eq!(q.report().cause, Cause::Drowned);
     // Okret na uwiezi stoi dziobem w dol; ponizej podanego kata ten sam strzal wychodzi.
-    let tilted = |deg: f64| { let mut t = Trial::new(&Project::under(), ALL[2].sea); t.fixed = true; t.submerge(30.0); t.pitch = deg.to_radians(); t.fire(0); for _ in 0..4000 { t.step(0.02) } t };
+    let tilted = |deg: f64| { let mut t = Trial::new(&Project::under(), ALL[nr("fala")].sea); t.fixed = true; t.submerge(30.0); t.pitch = deg.to_radians(); t.fire(0); for _ in 0..4000 { t.step(0.02) } t };
     let t = tilted(70.0);
     let r = Report::of(&t, None);
     println!("{:?} {}", r.cause, r.text());
@@ -255,8 +258,8 @@ fn raport_winda_przechyl_i_silnik() {
 }
 #[test]
 fn raport_na_poczatku_nie_zmysla() {
-    for (i, o) in ALL.iter().enumerate() {
-        let q = Try::new(i, &o.starter());
+    for o in &ALL {
+        let q = Try::new(o.id, &o.starter());
         let r = q.report();
         assert!(r.shots.is_empty() && r.cause == Cause::Goal && r.air == 0.0 && r.pitch == 0.0);
         assert_eq!(Report::of(&q.t, None).cause, Cause::Quiet);
@@ -277,13 +280,13 @@ fn szybkosc() {
 #[test]
 fn postep_przezywa_zapis() {
     let mut p = Progress::default();
-    assert!(p.open(0) && !p.open(1) && !p.open(2) && !p.open(3) && p.next() == Some(0));
+    assert!(p.open(0) && (1..=ALL.len()).all(|i| !p.open(i)) && p.next() == Some(0));
     // Nieskonczone podejscie nic nie daje.
-    let q = Try::new(0, &Project::first());
+    let q = Try::new("zanurzenie", &Project::first());
     assert!(!p.note(&q.run, &q.t) && p == Progress::default());
     let q = first(&Project::first(), 60.0);
     assert!(p.note(&q.run, &q.t) && !p.note(&q.run, &q.t));
-    assert!(p.open(1) && !p.open(2) && p.next() == Some(1));
+    assert!(p.open(nr("kiosk")) && p.open(nr("korek")) && !p.open(nr("fala")) && p.next() == Some(nr("kiosk")));
     let cheap = first(&build(Project::first(), 32.0, 7.0, 14.0), 60.0);
     assert!(p.note(&cheap.run, &cheap.t) && !p.note(&q.run, &q.t));
     assert!(p.medals(0) == Medals { passed: true, thrifty: true, feat: false } && (p.best(0).unwrap() - cheap.t.sheet.price).abs() < 1e-9);
@@ -294,5 +297,23 @@ fn postep_przezywa_zapis() {
     // Medal bez zaliczenia i ujemna cena nie przechodza, a nieznane zamowienie zostaje.
     assert_eq!(Progress::read("{\"version\":1,\"marks\":[{\"id\":\"korek\",\"medals\":{\"feat\":true}}]}"), Progress::default());
     let q = Progress::read("{\"version\":9,\"marks\":[{\"id\":\"korek\",\"medals\":{\"passed\":true},\"best\":-3},{\"id\":\"nowe\",\"medals\":{\"passed\":true}}]}");
-    assert!(q.open(2) && q.best(1).is_none() && q.text().contains("nowe"));
+    assert!(q.open(nr("fala")) && q.best(nr("korek")).is_none() && q.text().contains("nowe"));
+}
+/// Zapis gracza sprzed nowych zamowien: medale ida za nazwa, nie za numerem, i nic otwartego sie nie zamyka.
+#[test]
+fn stary_zapis_wskazuje_te_same_medale() {
+    let old = r#"{"version":1,"marks":[{"id":"zanurzenie","medals":{"passed":true,"thrifty":true,"feat":false},"best":155.7},{"id":"korek","medals":{"passed":true,"thrifty":false,"feat":true},"best":187.4}]}"#;
+    let p = Progress::read(old);
+    assert_eq!(p.medals(nr("zanurzenie")), Medals { passed: true, thrifty: true, feat: false });
+    assert_eq!(p.medals(nr("korek")), Medals { passed: true, thrifty: false, feat: true });
+    assert_eq!((p.best(nr("zanurzenie")), p.best(nr("korek"))), (Some(155.7), Some(187.4)));
+    assert_eq!((p.medals(nr("kiosk")), p.best(nr("kiosk"))), (Medals::default(), None));
+    assert!(p.open(nr("korek")) && p.open(nr("fala")) && p.open(nr("kiosk")) && !p.open(nr("cisza")));
+    assert_eq!(p.text(), old);
+    // Kto mial tylko pierwsze zamowienie, dalej ma otwarty Korek.
+    let p = Progress::read(r#"{"version":1,"marks":[{"id":"zanurzenie","medals":{"passed":true}}]}"#);
+    assert!(p.open(nr("korek")) && p.open(nr("kiosk")) && !p.open(nr("fala")));
+    // Kolejnosc z docs/projekt.md, a kazde `after` istnieje i stoi wczesniej.
+    assert_eq!(ALL.iter().map(|o| o.id).collect::<Vec<_>>(), ["zanurzenie", "kiosk", "korek", "fala", "cisza", "osiem", "szesnascie"]);
+    for (i, o) in ALL.iter().enumerate() { assert!(o.after.is_none_or(|a| nr(a) < i), "{}", o.id) }
 }

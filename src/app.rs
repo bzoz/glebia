@@ -50,6 +50,8 @@ pub struct App {
     pub order: Option<usize>,
     pub progress: Progress,
     pub earned: bool,
+    /// Zamowienie, ktore jest juz zapamietane.
+    kept: Option<usize>,
     /// Krotki komunikat i ile jeszcze ma byc widoczny.
     pub toast: Option<(String, f32)>,
 }
@@ -63,7 +65,7 @@ impl App {
         App {
             paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: (0.0, 0), flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Orders,
             shape: Shape::of(&project, &sheet), sheet, settled: project.clone(), project, undo: vec![], redo: vec![],
-            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, toast: None,
+            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, kept: None, toast: None,
         }
     }
     pub fn open(&mut self, p: Project) { self.undo.push(self.settled.clone()); self.project = p; self.settled = self.project.clone(); self.refresh(); self.design.chosen = None }
@@ -84,6 +86,16 @@ impl App {
     }
     /// Medale do zapamietania, jezeli cos sie zmienilo.
     pub fn store_progress(&mut self) -> Option<String> { std::mem::take(&mut self.earned).then(|| self.progress.text()) }
+    /// Nazwa zaczetego zamowienia, jezeli gracz je zmienil. Pusta oznacza swobodna probe.
+    pub fn store_order(&mut self) -> Option<&'static str> {
+        if self.kept == self.order { return None }
+        self.kept = self.order;
+        Some(self.order.map_or("", |i| order::ALL[i].id))
+    }
+    pub fn restore_order(&mut self, id: &str) {
+        self.order = order::ALL.iter().position(|o| o.id == id).filter(|i| self.progress.open(*i));
+        self.kept = self.order;
+    }
     /// Zaczyna zamowienie albo wraca do swobodnej proby.
     pub fn take(&mut self, i: Option<usize>) {
         if self.order != i { self.order = i; self.trial = None }
@@ -131,7 +143,7 @@ impl App {
     pub fn command(&mut self, name: &str, rest: &str) {
         match name {
             "gotowiec" => self.open(match rest { "pierwszy" => Project::first(), "fala" => Project::under(), _ => Project::sixteen() }),
-            "zadanie" => self.take(rest.parse().ok()),
+            "zadanie" => { let i: usize = rest.parse().unwrap(); self.open(order::ALL[i].starter()); self.take(Some(i)) }
             "schemat" => self.real = false,
             "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
             "ziarno" => self.grain = rest.parse().unwrap(),

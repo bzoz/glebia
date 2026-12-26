@@ -191,3 +191,32 @@ fn wynurza_sie_z_miejsca() {
         assert!(t.surfaced() && t.flooded() < 0.02, "{}: {:.0} m", p.name, t.depth);
     }
 }
+
+/// Zapowiedz salwy zgadza sie z prawdziwa salwa, a kolejnosc zmienia pochylenie.
+#[test]
+fn zapowiedz_salwy() {
+    use glebia::model::salvo::*;
+    let mut p = Project::sixteen();
+    p.salvo.gap = 15.0;
+    let mut start = Trial::new(&p, Sea { wave: SWELL, bottom: 400.0 });
+    start.submerge(40.0);
+    start.orders.depth = 40.0;
+    let mut seen = vec![];
+    for (name, order) in NAMES.iter().zip(orders(&start.sheet.tubes)) {
+        let mut all = order.clone();
+        all.sort();
+        assert_eq!(all, (0..16).collect::<Vec<_>>(), "{name}");
+        start.project.salvo.order = order;
+        let clock = std::time::Instant::now();
+        let f = forecast(&start);
+        println!("{name}: {f:?} {:?}", clock.elapsed());
+        let mut t = start.clone();
+        t.salvo();
+        let (mut pitch, mut down) = (0.0f64, 0.0f64);
+        while t.time - start.time < f.time + 60.0 { t.step(0.1); pitch = pitch.max(t.pitch.abs()); down = down.max(t.depth - 40.0) }
+        assert_eq!(t.tubes.iter().filter(|q| matches!(q, TubeState::Empty { .. })).count(), 16);
+        assert!((pitch - f.pitch).abs() < 1e-3 && (down - f.down).abs() < 0.05, "{name}: {pitch} {down} {f:?}");
+        seen.push(f.pitch);
+    }
+    assert!(seen[2] < 0.5 * seen[0].min(seen[1]), "strzaly na zmiane powinny pochylac najmniej: {seen:?}");
+}

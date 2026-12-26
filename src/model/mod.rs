@@ -5,6 +5,7 @@ pub mod boat;
 pub mod order;
 pub mod report;
 pub mod rocket;
+pub mod salvo;
 pub mod shot;
 pub mod trial;
 
