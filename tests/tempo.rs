@@ -1,5 +1,5 @@
 //! Interfejs ma sie liczyc szybko: procesor potrzebuje czasu na okret i czastki.
-use glebina::{app::*, ui::*};
+use glebia::{app::*, ui::*};
 #[test]
 fn klatka_interfejsu_jest_szybka() {
     let mut a = App::new();

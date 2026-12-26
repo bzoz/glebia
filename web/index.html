@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#123472">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="Głębia: zaprojektuj okręt podwodny, zanurz go i wystrzel rakietę spod wody.">
+<link rel="icon" href="data:,">
+<title>Głębia</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1730; overscroll-behavior: none; }
+body { position: fixed; inset: 0; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#stan { position: absolute; z-index: 1; inset: 0; display: flex; align-items: center; justify-content: center; padding: 2rem; color: #eef3fc; background: #0b1730; font: 1.1rem system-ui, sans-serif; text-align: center; white-space: pre-wrap; }
+#stan[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="stan">Wczytuję…</div>
+<script type="module">
+import init from './glebia.js';
+const box = document.getElementById('stan');
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('wheel', e => e.preventDefault(), { passive: false });
+addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && ['KeyS', 'KeyZ', 'KeyY'].includes(e.code)) e.preventDefault();
+  if (['Space', 'Backspace', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+});
+// Safari ma wlasny gest powiekszania strony.
+addEventListener('gesturestart', e => e.preventDefault());
+// Gra wola to po pierwszej klatce albo gdy nie moze ruszyc.
+window.gotowe = () => { box.hidden = true; const c = document.querySelector('canvas'); if (c) { c.tabIndex = 0; c.focus(); } };
+window.blad = t => { box.textContent = 'Nie udało się uruchomić gry.\n\n' + t; box.hidden = false; };
+try {
+  await init();
+} catch (e) {
+  // winit wychodzi z funkcji glownej wyjatkiem, ktory nie jest bledem.
+  if (!String(e).includes('Using exceptions for control flow')) window.blad(e);
+}
+</script>
+</body>
+</html>

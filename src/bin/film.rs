@@ -3,9 +3,9 @@
 //! Polecenia: "1:klik Nazwa przycisku", "1:punkt 200 300" (klikniecie w piksel), "1:mysz 200 300", "1:pusc", "1:kolko 2",
 //! "1:klawisz Space". Wszystko inne trafia do App::command.
 
-use glebina::app::App;
-use glebina::paint::Press;
-use glebina::ui::{Input, Key};
+use glebia::app::App;
+use glebia::paint::Press;
+use glebia::ui::{Input, Key};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -43,6 +43,7 @@ fn main() {
     let mut enc = make.arg(&out).stdin(Stdio::piped()).spawn().expect("ffmpeg");
 
     let mut app = App::new();
+    app.dpi = a.iter().position(|x| x == "--dpi").map_or(1.0, |i| a[i + 1].parse().expect("gestosc"));
     let mut input = Input { mouse: [w as f32 / 2.0, h as f32 - 3.0], ..Default::default() };
     let frames = (secs * FPS as f32).max(1.0) as u32;
     let start = std::time::Instant::now();

@@ -589,7 +589,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "glebina"
+name = "glebia"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
@@ -599,6 +599,10 @@ dependencies = [
  "serde",
  "serde_json",
  "silnik",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "winit",
 ]

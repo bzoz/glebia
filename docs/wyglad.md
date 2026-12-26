@@ -1,4 +1,4 @@
-# Głębina: wygląd
+# Głębia: wygląd
 
 Dokument dla osoby, która pisze shadery i interfejs. Wzorem jest Elektrownia (`docs/wzor`). Makiety leżą w `docs/makiety`:
 

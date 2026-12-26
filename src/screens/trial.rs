@@ -7,7 +7,6 @@ use crate::paint::{alpha, blend, hex, Col, Weight::*, V2};
 use crate::ui::*;
 
 pub const LEFT: f32 = 225.0;
-pub const RIGHT: f32 = 278.0;
 
 pub struct View {
     pub t: Trial,
@@ -31,7 +30,7 @@ impl View {
     }
     /// Czy trwa cos, co warto ogladac w zwolnionym tempie.
     fn busy(&self) -> bool { self.t.flights.iter().any(|f| matches!(f.phase, Phase::Tube | Phase::Water | Phase::Coast { .. }) || matches!(f.phase, Phase::Burn { t } if t < 1.5)) }
-    fn run(&mut self, dt: f32) {
+    fn run(&mut self, dt: f32, shape: f64) {
         let flying = self.t.flights.iter().any(|f| !matches!(f.phase, Phase::Done(_)));
         let opening = self.t.tubes.iter().any(|q| matches!(q, TubeState::Busy { left, .. } if *left < 3.0));
         let goal = if self.paused { 0.0 } else if self.busy() { 0.45 } else if flying || opening || self.t.crushed.is_some() { self.rate.min(1.0) } else { self.rate };
@@ -50,7 +49,7 @@ impl View {
         let low = (t.depth + t.sheet.outer).max(38.0) + 18.0;
         top = top.max(low - 420.0);
         if t.depth > 130.0 && top > -20.0 { top = t.depth - 90.0 }
-        let high = (low - top).max(t.sheet.length * 0.62);
+        let high = (low - top).max(t.sheet.length * 0.62).max(t.sheet.length * 1.12 * shape);
         let k = 1.0 - (-dt as f64 * 1.8).exp();
         self.high += (high - self.high) * k;
         self.cam[1] += ((low + top) / 2.0 - self.cam[1]) * k;
@@ -89,12 +88,15 @@ fn story(t: &Trial) -> (String, Col) {
 pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     let Some(mut v) = a.trial.take() else { return };
     let s = u.s;
-    let f = [LEFT * s, 54.0 * s, w - (LEFT + RIGHT) * s, h - 54.0 * s];
-    v.run(dt);
+    let q = plan(w, h, s, LEFT);
+    let f = q.field;
+    v.run(dt, (f[3] / (f[2] - 66.0 * s)) as f64);
+    u.p.clip(Some(f));
     scene(a, &v, u, f);
     scale(&v, u, f);
-    left(&mut v, u, h);
-    right(&mut v, u, w, h);
+    u.p.clip(None);
+    left(&mut v, u, q.left);
+    right(&mut v, u, q.right);
     if u.i.key(Key::Space) && !v.paused { v.paused = true } else if u.i.key(Key::Space) { v.paused = false }
     if v.word == "projekt" { v.word.clear(); a.tab = crate::app::Tab::Design }
     if v.word == "od nowa" { v = View::new(&a.project) }
@@ -118,12 +120,12 @@ fn scene(a: &App, v: &View, u: &mut Ui, f: R) {
     }
     let t = &v.t;
     let mid = (a.shape.nose() + a.shape.tail()) as f32 / 2.0;
-    let eye = Eye { at: [f[0] + f[2] / 2.0 + mid * k, y(t.depth)], k, tilt: t.angle() as f32 };
+    let eye = Eye { at: [f[0] + (f[2] - 66.0 * s) / 2.0 + mid * k, y(t.depth)], k, tilt: t.angle() as f32 };
     draw::boat(u.p, &eye, &a.project, &a.sheet, &a.shape, (s * k / 9.0).clamp(0.5, 1.0), &Marks { chosen: None, hover: None, labels: false });
     for q in &t.flights {
         if matches!(q.phase, Phase::Done(Fate::Flew | Fate::Broke)) { continue }
         // Rakieta we wspolrzednych swiata; dziob okretu jest po lewej.
-        let e = Eye { at: [f[0] + f[2] / 2.0 + mid * k - (q.x - v.cam[0]) as f32 * k, y(-q.y)], k, tilt: -q.tilt as f32 };
+        let e = Eye { at: [f[0] + (f[2] - 66.0 * s) / 2.0 + mid * k - (q.x - v.cam[0]) as f32 * k, y(-q.y)], k, tilt: -q.tilt as f32 };
         draw::rocket(u.p, &e, &a.project.rocket, 0.0, -a.sheet.rocket.length / 2.0, s, hex(0xEAF1FF), draw::FIELD);
         if matches!(q.phase, Phase::Burn { .. }) { let b = e.to(0.0, -a.sheet.rocket.length / 2.0 - 3.0); u.p.glow(b[0], b[1], 9.0 * k, hex(0xFFB347)); u.p.glow(b[0], b[1], 4.0 * k, hex(0xFFF3D0)) }
     }
@@ -151,11 +153,12 @@ fn scale(v: &View, u: &mut Ui, f: R) {
     u.p.center(x + 17.0 * s, q + 5.0 * s, &format!("{} m", num(v.t.depth, 0)), 13.5 * s, Medium, INK);
 }
 
-fn left(v: &mut View, u: &mut Ui, h: f32) {
+fn left(v: &mut View, u: &mut Ui, b: R) {
     let s = u.s;
-    u.panel_flat([0.0, 54.0 * s, LEFT * s, h - 54.0 * s]);
+    let h = b[1] + b[3];
+    let y0 = u.pane(4, b, 60.0);
     let (x, w) = (21.0 * s, 183.0 * s);
-    let mut y = 86.0 * s;
+    let mut y = y0 + 32.0 * s;
     u.text(x, y, "Sterowanie", 13.5, Regular, u.l.sub);
     y += 30.0 * s;
     let deep = (v.t.sheet.crush * 1.15).min(v.t.sea.bottom);
@@ -213,32 +216,44 @@ fn left(v: &mut View, u: &mut Ui, h: f32) {
         if u.colored(r, &format!("Odpal {}", v.next + 1), true, c, INK) || u.i.key(Key::Enter) { v.t.fire(v.next); v.rate = v.rate.min(5.0) }
         y += 56.0 * s;
         if ready.len() > 1 { if u.button([10.0 * s, y, 205.0 * s, 32.0 * s], "Cała salwa", false) { v.t.salvo() } y += 42.0 * s }
-        if let Some(t) = warn { u.p.wrap(x, y + 12.0 * s, w, &t, 13.0 * s, hex(0xF5A868)); }
+        if let Some(t) = warn { y = u.p.wrap(x, y + 12.0 * s, w, &t, 13.0 * s, hex(0xF5A868)); }
     } else {
         u.p.wrap(x, y + 14.0 * s, w, if v.t.crushed.is_some() { "Okręt stracony." } else if v.t.queue.is_empty() { "Wszystkie wyrzutnie są puste." } else { "Salwa trwa." }, 13.5 * s, u.l.sub);
         if !v.t.queue.is_empty() && u.button([10.0 * s, y + 30.0 * s, 205.0 * s, 32.0 * s], "Wstrzymaj salwę", false) { v.t.queue.clear() }
+        y += 66.0 * s;
     }
+    u.pane_end(4, b, 60.0, y);
     if u.button([10.0 * s, h - 50.0 * s, 100.0 * s, 32.0 * s], "Od nowa", false) { v.word = "od nowa".into() }
     if u.button([115.0 * s, h - 50.0 * s, 100.0 * s, 32.0 * s], "Popraw", false) { v.word = "projekt".into() }
 }
 
-fn right(v: &mut View, u: &mut Ui, w: f32, h: f32) {
+/// Czas: w pasku u gory, a na stojacym telefonie nad widokiem.
+pub fn clock(a: &mut App, u: &mut Ui, w: f32, h: f32) {
+    let Some(v) = &mut a.trial else { return };
     let s = u.s;
-    u.panel_flat([w - RIGHT * s, 54.0 * s, RIGHT * s, h - 54.0 * s]);
-    let (x, wide) = (w - 258.0 * s, 239.0 * s);
-    // Czas.
-    let mut bx = w - 262.0 * s;
-    for (n, r) in [("1×", 1.0), ("5×", 5.0), ("20×", 20.0)] { if u.button([bx, 13.0 * s, 42.0 * s, 28.0 * s], n, !v.paused && v.rate == r) { (v.rate, v.paused) = (r, false) } bx += 47.0 * s }
-    if u.button([bx, 13.0 * s, 60.0 * s, 28.0 * s], "Pauza", v.paused) { v.paused = !v.paused }
+    let tall = w < h * 0.9;
+    let top = if tall { 62.0 } else { 13.0 } * s;
+    let mut bx = if tall { 10.0 * s } else { w - 262.0 * s };
+    for (n, r) in [("1×", 1.0), ("5×", 5.0), ("20×", 20.0)] { if u.button([bx, top, 42.0 * s, 28.0 * s], n, !v.paused && v.rate == r) { (v.rate, v.paused) = (r, false) } bx += 47.0 * s }
+    if u.button([bx, top, 60.0 * s, 28.0 * s], "Pauza", v.paused) { v.paused = !v.paused }
     let t = v.t.time as i64;
-    u.right(w - 278.0 * s, 33.0 * s, &format!("{:02}:{:02}", t / 60, t % 60), 16.0, Medium, u.l.text);
-    if v.now > 0.0 && v.now < 0.9 { u.right(w - 330.0 * s, 33.0 * s, "zwolnione tempo", 13.0, Regular, ACCENT) }
+    let e = if tall { 266.0 * s } else { w - 278.0 * s };
+    u.right(e, top + 20.0 * s, &format!("{:02}:{:02}", t / 60, t % 60), 16.0, Medium, u.l.text);
+    if v.now > 0.0 && v.now < 0.9 {
+        if tall { u.text(e + 12.0 * s, top + 20.0 * s, "zwolnione tempo", 13.0, Regular, ACCENT); } else if !u.small { u.right(e - 52.0 * s, top + 20.0 * s, "zwolnione tempo", 13.0, Regular, ACCENT) }
+    }
+}
+
+fn right(v: &mut View, u: &mut Ui, b: R) {
+    let s = u.s;
+    let y0 = u.pane(5, b, 0.0);
+    let (x, wide) = (b[0] + 20.0 * s, 239.0 * s);
     let t = &v.t;
-    u.text(x, 85.0 * s, "Głębokość", 13.5, Regular, u.l.sub);
-    let e = u.text(x, 134.0 * s, &num(t.depth, 0), 46.0, Bold, u.l.text);
-    u.text(e + 10.0 * s, 134.0 * s, "m", 20.0, Regular, u.l.sub);
+    u.text(x, y0 + 31.0 * s, "Głębokość", 13.5, Regular, u.l.sub);
+    let e = u.text(x, y0 + 80.0 * s, &num(t.depth, 0), 46.0, Bold, u.l.text);
+    u.text(e + 10.0 * s, y0 + 80.0 * s, "m", 20.0, Regular, u.l.sub);
     let word = if t.w > 0.05 { format!("zanurza się {} m/s", num(t.w, 1)) } else if t.w < -0.05 { format!("wynurza się {} m/s", num(-t.w, 1)) } else { String::new() };
-    u.right(x + wide, 134.0 * s, &word, 13.0, Regular, GREEN);
+    u.right(x + wide, y0 + 80.0 * s, &word, 13.0, Regular, GREEN);
     let (load, _) = t.load();
     let heavy = t.sheet.mass + load - t.pumped - RHO * (t.sheet.solid + t.sheet.ballast * (1.0 - t.flooded()));
     let deg = t.angle().to_degrees();
@@ -252,7 +267,7 @@ fn right(v: &mut View, u: &mut Ui, w: f32, h: f32) {
         ("Naprężenie kadłuba", format!("{}%", num(100.0 * t.depth.max(0.0) / t.sheet.crush, 0)), Some(4), if t.depth > t.sheet.test { RED } else { GREEN }),
         ("Słychać z", if boat::heard(noise) > 1500.0 { format!("{} km", num(boat::heard(noise) / 1e3, 1)) } else { format!("{} m", num(boat::heard(noise), 0)) }, None, u.l.text),
     ];
-    let mut y = 178.0 * s;
+    let mut y = y0 + 124.0 * s;
     for (n, val, line, c) in rows {
         u.row(x, y, wide, n, &val, u.l.text);
         if let Some(i) = line {
@@ -275,5 +290,6 @@ fn right(v: &mut View, u: &mut Ui, w: f32, h: f32) {
     u.text(x, y, "Skąd ta liczba?", 14.0, Bold, ACCENT);
     y = u.p.wrap(x, y + 22.0 * s, wide, "Wypór to masa wody, którą okręt zajął miejsce. Od niego odejmujemy masę okrętu.", 13.5 * s, u.l.text);
     let push = RHO * (t.sheet.solid + t.sheet.ballast * (1.0 - t.flooded()));
-    u.p.wrap(x, y + 2.0 * s, wide, &format!("{} m³ × 1,025 − {} t = {} t", num(push / RHO, 0), num(t.sheet.mass + load - t.pumped, 0), num(-heavy, 0)), 13.0 * s, u.l.sub);
+    y = u.p.wrap(x, y + 2.0 * s, wide, &format!("{} m³ × 1,025 − {} t = {} t", num(push / RHO, 0), num(t.sheet.mass + load - t.pumped, 0), num(-heavy, 0)), 13.0 * s, u.l.sub);
+    u.pane_end(5, b, 0.0, y);
 }

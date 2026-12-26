@@ -11,6 +11,12 @@ pub enum Tab { Design, Rocket, Trial }
 
 pub struct App {
     paint: Option<Paint>,
+    scroll: Scroll,
+    /// Gestosc ekranu, od ktorej zalezy wielkosc napisow na telefonie.
+    pub dpi: f32,
+    /// Ktora karta rakiety jest widoczna, gdy dwie sie nie mieszcza.
+    pub card: usize,
+    saved: Option<Project>,
     pub time: f32,
     pub held: Option<u32>,
     pub marks: Vec<(R, String)>,
@@ -35,7 +41,7 @@ impl App {
         let project = Project::under();
         let sheet = project.sheet();
         App {
-            paint: Some(Paint::new()), time: 0.0, held: None, marks: vec![], tab: Tab::Design,
+            paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, time: 0.0, held: None, marks: vec![], tab: Tab::Design,
             shape: Shape::of(&project, &sheet), sheet, settled: project.clone(), project, undo: vec![], redo: vec![],
             design: Default::default(), trial: None, toast: None,
         }
@@ -43,7 +49,21 @@ impl App {
     pub fn open(&mut self, p: Project) { self.undo.push(self.settled.clone()); self.project = p; self.settled = self.project.clone(); self.refresh(); self.design.chosen = None }
     pub fn refresh(&mut self) { self.sheet = self.project.sheet(); self.shape = Shape::of(&self.project, &self.sheet) }
     pub fn say(&mut self, t: impl Into<String>) { self.toast = Some((t.into(), 5.0)) }
-    fn swap(&mut self, back: bool) {
+    /// Projekt do zapamietania, jezeli zmienil sie od ostatniego pytania.
+    pub fn store(&mut self) -> Option<String> {
+        if self.held.is_some() || self.saved.as_ref() == Some(&self.settled) { return None }
+        self.saved = Some(self.settled.clone());
+        serde_json::to_string(&self.settled).ok()
+    }
+    /// Projekt zapamietany poprzednio. Uszkodzony zapis jest pomijany.
+    pub fn restore(&mut self, t: &str) {
+        let Ok(p) = serde_json::from_str::<Project>(t) else { return };
+        self.open(p);
+        self.undo.clear();
+        self.saved = Some(self.settled.clone());
+    }
+    pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
+    pub fn swap(&mut self, back: bool) {
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(p) = from.pop() else { return };
         to.push(std::mem::replace(&mut self.project, p));
@@ -70,32 +90,36 @@ impl App {
     pub fn frame(&mut self, input: &Input, w: f32, h: f32, dt: f32) -> Frame {
         self.time += dt;
 
-        if !input.left { self.held = None }
-        let s = (h / 1080.0).min(w / 1920.0).max(0.5);
+        if !input.left { self.held = None; self.scroll.free() }
+        let (s, small) = measure(w, h, self.dpi);
         if input.ctrl && input.key(Key::Z) { self.swap(!input.shift) }
         if input.ctrl && input.key(Key::Y) { self.swap(false) }
         // Ekran wypozycza czcionke i trzymany suwak na czas klatki.
         let mut paint = self.paint.take().unwrap();
-        paint.shapes.clear();
+        paint.clear();
+        let mut scroll = std::mem::take(&mut self.scroll);
         let mut held = self.held;
         let l = if self.tab == Tab::Trial { NIGHT } else { SHEET };
-        let mut u = Ui { p: &mut paint, i: input, s, l, held: &mut held, busy: false, marks: vec![] };
+        let mut u = Ui { p: &mut paint, i: input, s, l, held: &mut held, busy: false, marks: vec![], scroll: &mut scroll, room: None, small };
         match self.tab {
             Tab::Design => design::show(self, &mut u, w, h),
             Tab::Rocket => rocket::show(self, &mut u, w, h),
             Tab::Trial => trial::show(self, &mut u, w, h, dt),
         }
-        self.bar(&mut u, w);
+        self.bar(&mut u, w, h);
+        if self.tab == Tab::Trial { trial::clock(self, &mut u, w, h) }
         if let Some((t, left)) = &mut self.toast {
             *left -= dt;
             let k = left.min(1.0).max(0.0);
-            let wide = u.p.width(t, 15.0 * s, Medium) + 36.0 * s;
+            let px = (15.0 * s).min(15.0 * s * (w - 50.0 * s) / u.p.width(t, 15.0 * s, Medium));
+            let wide = u.p.width(t, px, Medium) + 36.0 * s;
             let r = [(w - wide) / 2.0, h - 92.0 * s, wide, 38.0 * s];
             u.p.rect(r[0], r[1], r[2], r[3], 9.0 * s, alpha(ACCENT, k));
-            u.p.center(w / 2.0, r[1] + 24.5 * s, t, 15.0 * s, Medium, alpha(INK, k));
+            u.p.center(w / 2.0, r[1] + 24.5 * s, t, px, Medium, alpha(INK, k));
             if *left <= 0.0 { self.toast = None }
         }
         self.marks = u.marks;
+        self.scroll = scroll;
         self.paint = Some(paint);
         self.held = held;
         if self.held.is_none() && !input.left && self.project != self.settled {
@@ -105,15 +129,16 @@ impl App {
         Frame { screen: [w, h], zoom: 1.0, time: self.time, white: 1.0, ..Default::default() }
     }
 
-    fn bar(&mut self, u: &mut Ui, w: f32) {
+    fn bar(&mut self, u: &mut Ui, w: f32, h: f32) {
         let s = u.s;
-        u.panel_flat([0.0, 0.0, w, 54.0 * s]);
-        let x = u.text(24.0 * s, 35.0 * s, "Głębina", 21.0, Bold, u.l.text);
+        u.p.rect(0.0, 0.0, w, 54.0 * s, 0.0, u.l.back);
+        let tall = w < h * 0.9;
+        let x = u.text(if tall { 14.0 } else { 24.0 } * s, 35.0 * s, "Głębia", 21.0, Bold, u.l.text);
         let name = self.project.name.clone();
-        u.text(x + 17.0 * s, 35.0 * s, &name, 16.0, Regular, u.l.sub);
+        if !tall { u.text(x + 17.0 * s, 35.0 * s, &name, 16.0, Regular, u.l.sub); }
         let tabs = [(Tab::Design, "Projekt"), (Tab::Rocket, "Rakieta"), (Tab::Trial, "Próba")];
         let (tw, th) = (110.0 * s, 33.0 * s);
-        let x0 = (w - tw * tabs.len() as f32) / 2.0;
+        let x0 = if tall { w - tw * tabs.len() as f32 - 12.0 * s } else { (w - tw * tabs.len() as f32) / 2.0 };
         u.p.rect(x0, 11.0 * s, tw * tabs.len() as f32, th, th / 2.0, u.l.deep);
         for (i, (t, n)) in tabs.into_iter().enumerate() {
             let r = [x0 + tw * i as f32, 11.0 * s, tw, th];

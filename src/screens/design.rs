@@ -19,11 +19,11 @@ pub enum Drag {
 pub struct State { pub chosen: Option<Owner>, pub drag: Option<Drag>, pub eye: Option<Eye> }
 
 const LEFT: f32 = 225.0;
-const RIGHT: f32 = 278.0;
 
 pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     let s = u.s;
-    let field = [LEFT * s, 54.0 * s, w - (LEFT + RIGHT) * s, h - 54.0 * s];
+    let q = plan(w, h, s, LEFT);
+    let field = q.field;
     u.p.rect(field[0], field[1], field[2], field[3], 0.0, draw::FIELD);
     // Skala: caly okret w polu.
     let long = (a.shape.nose() - a.shape.tail()) as f32;
@@ -38,11 +38,12 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     draw::boat(u.p, &eye, &a.project, &a.sheet, &a.shape, s, &Marks { chosen: a.design.chosen, hover, labels: true });
     draw::sizes(u.p, &eye, &a.project, &a.sheet, &a.shape, s, a.design.chosen);
     handles(a, u, &eye);
-    curve(a, u, &eye, [field[0] + 9.0 * s, field[1] + field[3] * 0.565, field[2] - 18.0 * s, field[3] * 0.375]);
-    u.text(field[0] + 18.0 * s, h - 18.0 * s, "Przeciągnij przedział, żeby go przestawić. Zbiorniki i ołów w zęzie przesuwasz na boki. Ctrl+Z cofa.", 12.5, Regular, alpha(draw::LINE, 0.6));
+    curve(a, u, &eye, [field[0] + 9.0 * s, field[1] + field[3] * 0.565, field[2] - 18.0 * s, field[3] * if u.small { 0.415 } else { 0.375 }]);
+    if !u.small { u.text(field[0] + 18.0 * s, h - 18.0 * s, "Przeciągnij przedział, żeby go przestawić. Zbiorniki i ołów w zęzie przesuwasz na boki. Ctrl+Z cofa.", 12.5, Regular, alpha(draw::LINE, 0.6)); }
+    if u.small && a.can_undo() && u.button([field[0] + 9.0 * s, field[1] + 9.0 * s, 74.0 * s, 32.0 * s], "Cofnij", false) { a.swap(true) }
 
-    left(a, u, h);
-    right(a, u, w, h);
+    left(a, u, q.left);
+    right(a, u, q.right);
     pointer(a, u, &eye, field, hover);
 }
 
@@ -81,7 +82,7 @@ fn handles(a: &mut App, u: &mut Ui, eye: &Eye) {
         let e = if over { 8.0 } else { 6.0 } * s;
         u.p.rect(p[0] - e, p[1] - e, 2.0 * e, 2.0 * e, 2.0 * s, ACCENT);
         u.p.frame(p[0] - e, p[1] - e, 2.0 * e, 2.0 * e, 2.0 * s, 1.5 * s, INK);
-        if u.hit(r, name) {
+        if u.grip([r[0] - 6.0 * s, r[1] - 6.0 * s, r[2] + 12.0 * s, r[3] + 12.0 * s], name) {
             // Ruch liczony od miejsca chwytu w pikselach, bo skala rysunku sie zmienia.
             a.design.drag = Some(if i == 0 { Drag::Length { from: u.i.mouse[0] as f64 / eye.k as f64, was: a.project.boat.hull.length } } else { Drag::Diameter { from: u.i.mouse[1] as f64 / eye.k as f64, was: a.project.boat.hull.diameter } });
             a.design.chosen = Some(Owner::Hull);
@@ -140,7 +141,8 @@ fn curve(a: &App, u: &mut Ui, eye: &Eye, r: R) {
     u.p.rect(r[0], r[1], r[2], r[3], 8.0 * s, alpha(SHEET.back, 0.75));
     u.p.frame(r[0], r[1], r[2], r[3], 8.0 * s, 1.0 * s, SHEET.edge);
     let x = u.text(r[0] + 14.0 * s, r[1] + 27.0 * s, "Ciężar i wypór wzdłuż kadłuba", 16.0, Bold, draw::LINE);
-    u.text(x + 18.0 * s, r[1] + 27.0 * s, "tony na metr, w zanurzeniu", 13.0, Regular, SHEET.sub);
+    let thin = r[2] < 760.0 * s;
+    if !thin { u.text(x + 18.0 * s, r[1] + 27.0 * s, "tony na metr, w zanurzeniu", 13.0, Regular, SHEET.sub); }
     let sh = &a.sheet;
     let half = a.shape.half;
     let (lo, hi) = (a.shape.tail(), a.shape.nose());
@@ -171,7 +173,7 @@ fn curve(a: &App, u: &mut Ui, eye: &Eye, r: R) {
     let k = sh.lift / (rise.iter().sum::<f64>() * step);
     let rise: Vec<f64> = rise.iter().map(|v| v * k).collect();
     let most = weight.iter().chain(&rise).fold(1.0f64, |a, b| a.max(*b)) * 1.12;
-    let (top, base) = (r[1] + 48.0 * s, r[1] + r[3] - 42.0 * s);
+    let (top, base) = (r[1] + if thin { 60.0 } else { 48.0 } * s, r[1] + r[3] - 42.0 * s);
     let y = |v: f64| base - (v / most) as f32 * (base - top);
     let unit = [10.0, 20.0, 30.0, 60.0, 100.0].into_iter().find(|q| most / q < 5.0).unwrap_or(200.0);
     let mut v = 0.0;
@@ -184,7 +186,7 @@ fn curve(a: &App, u: &mut Ui, eye: &Eye, r: R) {
     u.p.path(&line(&weight), 2.0 * s, ACCENT);
     // Srodki.
     let (g, b) = (eye.to(sh.x, 0.0)[0], eye.to(0.0, 0.0)[0]);
-    let foot = r[1] + 40.0 * s;
+    let foot = r[1] + if thin { 54.0 } else { 40.0 } * s;
     for (x, c) in [(b, hex(0x9BD3F5)), (g, ACCENT)] {
         u.p.dash([x, foot], [x, base], 1.4 * s, 9.0 * s, alpha(c, 0.8));
         u.p.tri([x, base + 3.0 * s], [x - 6.0 * s, base + 13.0 * s], [x + 6.0 * s, base + 13.0 * s], 0.0, c);
@@ -198,13 +200,14 @@ fn curve(a: &App, u: &mut Ui, eye: &Eye, r: R) {
     let word = if over.abs() < 2.0 { "Równowaga: w zanurzeniu wisi w miejscu".to_string() } else if over > 0.0 { format!("Za ciężki o {} t", num(over, 0)) } else { format!("Za lekki o {} t", num(-over, 0)) };
     let deg = sh.trim.to_degrees();
     let lean = if deg.abs() < 1.0 { "leży poziomo".to_string() } else { format!("{} w dół o {}°", if deg > 0.0 { "dziób" } else { "rufa" }, num(deg.abs(), 0)) };
-    u.right(r[0] + r[2] - 14.0 * s, ty - 4.0 * s, &format!("{word}, {lean}"), 13.5, Bold, if over.abs() < 2.0 && deg.abs() < 1.0 { GREEN } else { ACCENT });
+    let (t, c) = (format!("{word}, {lean}"), if over.abs() < 2.0 && deg.abs() < 1.0 { GREEN } else { ACCENT });
+    if thin { u.text(r[0] + 14.0 * s, r[1] + 45.0 * s, &t, 13.0, Bold, c); } else { u.right(r[0] + r[2] - 14.0 * s, ty - 4.0 * s, &t, 13.5, Bold, c) }
 }
 
-fn left(a: &mut App, u: &mut Ui, h: f32) {
+fn left(a: &mut App, u: &mut Ui, b: R) {
     let s = u.s;
-    u.panel_flat([0.0, 54.0 * s, LEFT * s, h - 54.0 * s]);
-    let mut y = 84.0 * s;
+    let h = b[1] + b[3];
+    let mut y = u.pane(0, b, 102.0) + 30.0 * s;
     let title = |u: &mut Ui, y: &mut f32, t: &str| { u.text(21.0 * s, *y, t, 13.5, Regular, u.l.sub); *y += 12.0 * s };
     let entry = |u: &mut Ui, y: &mut f32, name: &str, detail: &str, on: bool| {
         let r = [10.0 * s, *y, 205.0 * s, 30.0 * s];
@@ -253,6 +256,7 @@ fn left(a: &mut App, u: &mut Ui, h: f32) {
             a.refresh();
         }
     }
+    u.pane_end(0, b, 102.0, y + 6.0 * s);
     let r = [10.0 * s, h - 92.0 * s, 205.0 * s, 34.0 * s];
     if u.button(r, "Równoważ ołowiem", false) {
         let done = a.project.balance();
@@ -264,11 +268,11 @@ fn left(a: &mut App, u: &mut Ui, h: f32) {
     }
 }
 
-fn right(a: &mut App, u: &mut Ui, w: f32, h: f32) {
+fn right(a: &mut App, u: &mut Ui, b: R) {
     let s = u.s;
+    let (w, h) = (b[0] + b[2], b[1] + b[3]);
     let (x, wide) = (w - 258.0 * s, 239.0 * s);
-    u.panel_flat([w - RIGHT * s, 54.0 * s, RIGHT * s, h - 54.0 * s]);
-    let mut y = 93.0 * s;
+    let mut y = u.pane(1, b, 112.0) + 39.0 * s;
     u.text(x, y, "Sprawdzenie projektu", 17.0, Bold, u.l.text);
     y += 28.0 * s;
     let sh = a.sheet.clone();
@@ -305,9 +309,10 @@ fn right(a: &mut App, u: &mut Ui, w: f32, h: f32) {
         y += 4.0 * s;
     }
     y += 4.0 * s;
-    u.p.line([w - RIGHT * s, y], [w, y], 1.0, u.l.edge);
+    u.p.line([b[0], y], [w, y], 1.0, u.l.edge);
     y += 30.0 * s;
-    params(a, u, x, y, wide);
+    let y = params(a, u, x, y, wide);
+    u.pane_end(1, b, 112.0, y + 8.0 * s);
     // Cena i wyplyniecie.
     u.row(x, h - 88.0 * s, wide, "Koszt", &format!("{} mln koron", num(sh.price, 0)), u.l.text);
     let r = [w - 268.0 * s, h - 74.0 * s, 258.0 * s, 50.0 * s];
@@ -315,7 +320,7 @@ fn right(a: &mut App, u: &mut Ui, w: f32, h: f32) {
 }
 
 /// Ustawienia wybranego elementu.
-fn params(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32) {
+fn params(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32) -> f32 {
     let s = u.s;
     let mut y = y0;
     let o = a.design.chosen.unwrap_or(Owner::Hull);
@@ -326,7 +331,7 @@ fn params(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32) {
         Owner::Section(id) => a.project.boat.sections.iter().find(|q| q.id == id).map_or("", |q| q.kind.name()),
         Owner::Device(id) => a.project.boat.bilge.iter().find(|q| q.id == id).map_or("", |q| q.kind.name()),
     };
-    if name.is_empty() { a.design.chosen = None; return }
+    if name.is_empty() { a.design.chosen = None; return y }
     u.text(x, y, name, 17.0, Bold, u.l.text);
     y += 22.0 * s;
     u.text(x, y, &format!("{} t, {} mln", num(part.0, 0), num(part.1, 0)), 13.0, Regular, u.l.sub);
@@ -413,9 +418,10 @@ fn params(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32) {
                 DeviceKind::Lead { mass } => { dial!(27, "Masa", "t", mass, [0.0, 3000.0], 5.0); hint!("Domyka ciężar i wyrównuje pochylenie. Im niżej leży, tym stateczniejszy okręt.") }
             }
             if u.button([x, y, wide, 30.0 * s], "Usuń", false) { gone = true }
+            y += 34.0 * s;
         }
     }
-    let _ = y;
+    if matches!(o, Owner::Hull | Owner::Section(_)) { y += 34.0 * s }
     if let Owner::Section(id) = o { if u.i.key(Key::Delete) { a.project.boat.sections.retain(|q| q.id != id); gone = true } }
     if let Owner::Device(id) = o { if gone || u.i.key(Key::Delete) { a.project.boat.bilge.retain(|q| q.id != id); gone = true } }
     if gone { a.design.chosen = None }
@@ -425,5 +431,6 @@ fn params(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32) {
         if a.project.salvo.order.len() != n { a.project.salvo.order = (0..n).collect() }
         a.refresh();
     }
+    y
 }
 

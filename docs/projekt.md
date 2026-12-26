@@ -1,4 +1,4 @@
-# Głębina: projekt gry
+# Głębia: projekt gry
 
 Budujesz atomowy okręt podwodny z rakietami, oglądany z boku w przekroju. Potem wypływasz i sprawdzasz, czy się zanurzy, czy wytrzyma głębokość i czy rakieta wyleci nad wodę.
 
@@ -529,7 +529,7 @@ Masa zgadza się do 15%, zasięg do ok. 30%. Masy ładunku i podział na człony
 
 ## 5. Postęp
 
-Archipelag **Morena**, zmyślone państwo na pustym oceanie. Zleca **Urząd Prób Morskich**, gracz prowadzi **biuro Głębina**. Rakiety lecą na Poligon Północny, siatkę pustych kwadratów z pływającymi tarczami. Przeciwnika, wojny i mapy świata nie ma.
+Archipelag **Morena**, zmyślone państwo na pustym oceanie. Zleca **Urząd Prób Morskich**, gracz prowadzi **biuro Głębia**. Rakiety lecą na Poligon Północny, siatkę pustych kwadratów z pływającymi tarczami. Przeciwnika, wojny i mapy świata nie ma.
 
 Nowy element jest dostępny **od** podanego zlecenia, bo jest w nim potrzebny. Wszystkie zlecenia można powtarzać z późniejszą techniką, ale medal Oszczędny liczy się tylko z techniką z epoki.
 

@@ -62,6 +62,8 @@ struct Glyph {
 /// Lista ksztaltow jednej klatki razem z czcionka.
 pub struct Paint {
     pub shapes: Vec<Shape>,
+    /// Od ktorego ksztaltu obowiazuje jaki prostokat przyciecia (x, y, szerokosc, wysokosc).
+    cuts: Vec<(usize, Option<[f32; 4]>)>,
     fonts: [fontdue::Font; 3],
     glyphs: HashMap<(char, u16, Weight), Glyph>,
     atlas: Vec<u8>,
@@ -80,6 +82,7 @@ impl Paint {
         let f = |b: &[u8]| fontdue::Font::from_bytes(b, Default::default()).expect("czcionka");
         Paint {
             shapes: vec![],
+            cuts: vec![],
             fonts: [
                 f(include_bytes!("../assets/font/Barlow-Regular.ttf")),
                 f(include_bytes!("../assets/font/Barlow-Medium.ttf")),
@@ -92,6 +95,9 @@ impl Paint {
         }
     }
 
+    pub fn clear(&mut self) { self.shapes.clear(); self.cuts.clear() }
+    /// Od tej chwili rysunek miesci sie w prostokacie; None konczy przycinanie.
+    pub fn clip(&mut self, r: Option<[f32; 4]>) { self.cuts.push((self.shapes.len(), r)) }
     pub fn push(&mut self, s: Shape) {
         self.shapes.push(s);
     }
@@ -122,7 +128,7 @@ impl Paint {
     }
     /// Lamana z okraglymi zlaczami.
     pub fn path(&mut self, pts: &[V2], w: f32, c: Col) {
-        for q in pts.windows(2) { self.line(q[0], q[1], w, c) }
+        for q in pts.windows(2) { if q[0] != q[1] { self.line(q[0], q[1], w, c) } }
         if w > 3.4 { for q in pts { self.disc(q[0], q[1], w / 2.0, c) } }
     }
     pub fn tri(&mut self, a: V2, b: V2, c: V2, s: f32, col: Col) {
@@ -229,6 +235,8 @@ pub const LAYOUT: wgpu::VertexBufferLayout = wgpu::VertexBufferLayout {
 pub struct Press {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// WebGL: bez obliczen na karcie, wiec bez swiata z czastek.
+    pub flat: bool,
     pipe: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     shapes: wgpu::Buffer,
@@ -239,7 +247,9 @@ pub struct Press {
 
 impl Press {
     pub async fn new(adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> Self {
-        let limits = adapter.limits();
+        // WebGL daje mniej niz WebGPU, ale schematowi to wystarcza.
+        let flat = adapter.get_info().backend == wgpu::Backend::Gl;
+        let limits = if flat { wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()) } else if cfg!(target_arch = "wasm32") { wgpu::Limits::default().using_resolution(adapter.limits()) } else { adapter.limits() };
         let want = wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() };
         let (device, queue) = adapter.request_device(&want, None).await.expect("karta");
         let sh = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -290,7 +300,7 @@ impl Press {
         });
         let room = 4096;
         let shapes = Self::buffer(&device, room);
-        Press { device, queue, pipe, uniform, shapes, room, atlas, group }
+        Press { flat, device, queue, pipe, uniform, shapes, room, atlas, group }
     }
 
     pub(crate) fn buffer(d: &wgpu::Device, n: usize) -> wgpu::Buffer {
@@ -332,8 +342,18 @@ impl Press {
             });
             r.set_pipeline(&self.pipe);
             r.set_bind_group(0, &self.group, &[]);
-            r.set_vertex_buffer(0, self.shapes.slice(..));
-            r.draw(0..4, 0..p.shapes.len() as u32);
+            let [w, h] = f.screen.map(|v| v as u32);
+            let mut at = (0, None);
+            for next in p.cuts.iter().copied().chain([(p.shapes.len(), None)]) {
+                let (from, cut) = std::mem::replace(&mut at, next);
+                if next.0 == from { continue }
+                let [x, y, x1, y1] = cut.map_or([0, 0, w, h], |c| [(c[0].max(0.0) as u32).min(w), (c[1].max(0.0) as u32).min(h), ((c[0] + c[2]).max(0.0) as u32).min(w), ((c[1] + c[3]).max(0.0) as u32).min(h)]);
+                if x1 <= x || y1 <= y { continue }
+                r.set_scissor_rect(x, y, x1 - x, y1 - y);
+                // Przesuniety bufor zamiast numeru pierwszego ksztaltu, bo WebGL go nie zna.
+                r.set_vertex_buffer(0, self.shapes.slice((from * std::mem::size_of::<Shape>()) as u64..));
+                r.draw(0..4, 0..(next.0 - from) as u32);
+            }
         }
         self.queue.submit([e.finish()]);
     }

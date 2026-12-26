@@ -1,5 +1,5 @@
 //! Testy kontrolne K1-K31 z docs/projekt.md, czesc 4.10.
-use glebina::model::{boat::*, rocket::*, shot::*, trial::*, *};
+use glebia::model::{boat::*, rocket::*, shot::*, trial::*, *};
 use std::f64::consts::PI;
 
 #[track_caller]

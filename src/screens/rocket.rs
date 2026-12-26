@@ -8,23 +8,33 @@ use crate::ui::*;
 
 pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     let s = u.s;
-    let (l, r) = (300.0 * s, 278.0 * s);
-    let f = [l, 54.0 * s, w - l - r, h - 54.0 * s];
+    let q = plan(w, h, s, 300.0);
+    let f = q.field;
+    let end = f[1] + f[3];
     u.p.rect(f[0], f[1], f[2], f[3], 0.0, draw::FIELD);
     let step = 50.0 * s;
     for i in 0..40 {
         let c = alpha(draw::LINE, if i % 4 == 0 { 0.10 } else { 0.05 });
         let (x, y) = (f[0] + i as f32 * step, f[1] + i as f32 * step);
-        if x < f[0] + f[2] { u.p.line([x, f[1]], [x, h], 1.0, c) }
-        if y < h { u.p.line([f[0], y], [f[0] + f[2], y], 1.0, c) }
+        if x < f[0] + f[2] { u.p.line([x, f[1]], [x, end], 1.0, c) }
+        if y < end { u.p.line([f[0], y], [f[0] + f[2], y], 1.0, c) }
     }
     drawing(a, u, f);
     let y = f[1] + f[3] * 0.40;
     let half = (f[2] - 42.0 * s) / 2.0;
-    path(a, u, [f[0] + 14.0 * s, y, half, h - y - 16.0 * s]);
-    tube(a, u, [f[0] + 28.0 * s + half, y, half, h - y - 16.0 * s]);
-    left(a, u, l, h);
-    right(a, u, w, h, r);
+    let high = end - y - 16.0 * s;
+    if f[2] > 800.0 * s {
+        path(a, u, [f[0] + 14.0 * s, y, half, high]);
+        tube(a, u, [f[0] + 28.0 * s + half, y, half, high]);
+    } else {
+        // Dwie karty obok siebie bylyby za waskie: zostaje jedna, z wyborem.
+        let r = [f[0] + 9.0 * s, y, f[2] - 18.0 * s, end - y - 9.0 * s];
+        if let Some(i) = u.choice([r[0], y, r[2], 30.0 * s], &["Droga przez wodę", "Czy się zmieści"], a.card) { a.card = i }
+        let r = [r[0], y + 36.0 * s, r[2], r[3] - 36.0 * s];
+        if a.card == 0 { path(a, u, r) } else { tube(a, u, r) }
+    }
+    left(a, u, q.left);
+    right(a, u, q.right);
 }
 
 fn drawing(a: &App, u: &mut Ui, f: R) {
@@ -128,11 +138,11 @@ fn card(u: &mut Ui, r: R, name: &str, sub: &str) {
     u.text(r[0] + 14.0 * s, r[1] + 45.0 * s, sub, 12.5, Regular, SHEET.sub);
 }
 
-fn left(a: &mut App, u: &mut Ui, w: f32, h: f32) {
+fn left(a: &mut App, u: &mut Ui, b: R) {
     let s = u.s;
-    u.panel_flat([0.0, 54.0 * s, w, h - 54.0 * s]);
-    let (x, wide) = (22.0 * s, w - 44.0 * s);
-    let mut y = 88.0 * s;
+    let edge = if b[2] < 260.0 * s { 14.0 } else { 22.0 } * s;
+    let (x, wide) = (edge, b[2] - 2.0 * edge);
+    let mut y = u.pane(2, b, 0.0) + 34.0 * s;
     let mut hit = false;
     let gap = 42.0 * s;
     let rk = &mut a.project.rocket;
@@ -171,20 +181,23 @@ fn left(a: &mut App, u: &mut Ui, w: f32, h: f32) {
         if t.launch != Launch::Lift {
             let mut mpa = t.pressure / 1e3;
             if u.dial(120, [x, y, wide], "Nadciśnienie wyrzutu", "MPa", &mut mpa, [0.1, if t.launch == Launch::Gas { 2.0 } else { 0.9 }], 0.05) { t.pressure = mpa * 1e3; hit = true }
+            y += gap;
         }
     }
+    u.pane_end(2, b, 0.0, y);
     if hit { a.refresh() }
 }
 
-fn right(a: &mut App, u: &mut Ui, w: f32, h: f32, r: f32) {
+fn right(a: &mut App, u: &mut Ui, b: R) {
     let s = u.s;
-    u.panel_flat([w - r, 54.0 * s, r, h - 54.0 * s]);
+    let (w, h) = (b[0] + b[2], b[1] + b[3]);
+    let y0 = u.pane(3, b, 84.0);
     let (x, wide) = (w - 258.0 * s, 239.0 * s);
     let q = a.sheet.rocket.clone();
-    u.text(x, 85.0 * s, "Zasięg", 13.5, Regular, u.l.sub);
-    let e = u.text(x, 134.0 * s, &num(q.range, 0), 46.0, Bold, u.l.text);
-    u.text(e + 10.0 * s, 134.0 * s, "km", 20.0, Regular, u.l.sub);
-    let mut y = 174.0 * s;
+    u.text(x, y0 + 31.0 * s, "Zasięg", 13.5, Regular, u.l.sub);
+    let e = u.text(x, y0 + 80.0 * s, &num(q.range, 0), 46.0, Bold, u.l.text);
+    u.text(e + 10.0 * s, y0 + 80.0 * s, "km", 20.0, Regular, u.l.sub);
+    let mut y = y0 + 120.0 * s;
     let rows = [
         ("Zapas prędkości", format!("{} m/s", num(q.dv, 0))),
         ("Straty na ciężar i powietrze", format!("{} m/s", num(q.losses, 0))),
@@ -210,7 +223,8 @@ fn right(a: &mut App, u: &mut Ui, w: f32, h: f32, r: f32) {
         u.text(x, y, "Skąd ta liczba?", 14.0, Bold, ACCENT);
         y = u.p.wrap(x, y + 22.0 * s, wide, "Ciśnienie razy przekrój rakiety to siła, która ją wypycha. Po odjęciu ciężaru zostaje przyspieszenie.", 13.5 * s, u.l.text);
         let area = a.sheet.slug.area();
-        u.p.wrap(x, y + 4.0 * s, wide, &format!("{} kPa × {} m² / {} t − 9,8 = {} m/s²", num(t.pressure, 0), num(area, 2), num(q.mass / 1e3, 1), num(e.g * G, 0)), 13.0 * s, u.l.sub);
+        y = u.p.wrap(x, y + 4.0 * s, wide, &format!("{} kPa × {} m² / {} t − 9,8 = {} m/s²", num(t.pressure, 0), num(area, 2), num(q.mass / 1e3, 1), num(e.g * G, 0)), 13.0 * s, u.l.sub);
     }
+    u.pane_end(3, b, 84.0, y);
     if u.colored([w - 268.0 * s, h - 74.0 * s, 258.0 * s, 50.0 * s], "Wypłyń na próbę", !a.sheet.blocked(), ACCENT, INK) { a.go(crate::app::Tab::Trial) }
 }
