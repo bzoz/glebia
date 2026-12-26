@@ -1,6 +1,6 @@
 //! Nagrywa sceny probne bez okna: `cargo run --release --example proba -- 3 --sekundy 8 --klatki 1,2,4`.
 //! Sceny: 0 morze, 1 dziura, 2 szasowanie, 3 wyrzut, 4 silnik nad woda, 5 zgniecenie i wybuch, 6 marsz (okno jedzie z okretem).
-//! Mniejszy swiat: `--siatka 480x270 --na-oczko 2`.
+//! Mniejszy swiat: `--siatka 480x270 --na-oczko 2`. Oplyw kadluba bokiem: `--oplyw 0.2`.
 
 #[path = "../tests/wspolne/mod.rs"]
 mod wspolne;
@@ -38,6 +38,9 @@ fn main() {
     let mut world = World::with(&d, &q, Setup { size, per_cell });
     println!("budowa swiata: {:.1} s", started.elapsed().as_secs_f32());
 
+    if let Some(share) = opt("--oplyw").and_then(|s| s.parse().ok()) {
+        world.set_flow_around(0, share);
+    }
     let mut s = Scene { boat: None, rocket: None, rock: None, level: 45.0, lit: 0.0 };
     let mut waves = 0.9;
     match which {

@@ -84,6 +84,7 @@ fn dziala_na_podstawowym_webgpu() {
         d.push_error_scope(wgpu::ErrorFilter::Validation);
         d.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let mut w = World::with(&d, &q, setup);
+        w.set_flow_around(0, 0.2);
         w.set_probes(&[[0.0, 0.0, 240.0, 135.0]]);
         let boat = Boat::new([120.0, 80.0]);
         let shot = Shot::new(&d, 640, 360);

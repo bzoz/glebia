@@ -72,6 +72,7 @@ impl World {
     pub fn reset(&mut self, fill: Option<&[u8]>);
     pub fn set_sea(&mut self, sea: Sea);
     pub fn set_solids(&mut self, solids: &[Solid]);
+    pub fn set_flow_around(&mut self, body: i16, share: f32); // woda mija to ciało także bokiem, zob. „Opływ kadłuba”
     pub fn solids_texture(&self) -> &wgpu::Texture;      // Rgba16Sint w*h, można rysować wprost zamiast set_solids
     pub fn solids_changed(&mut self);                    // zawołaj, gdy rysujesz w tej teksturze sam
     pub fn shift(&mut self, cells: [i32; 2]);            // przesuwa okno świata o całe oczka (okno jedzie w prawo/w dół)
@@ -167,9 +168,17 @@ let share = flooded.water / flooded.open.max(0.01);                           //
 
 Ilość wody w przedziale, od której zależy los okrętu, niech liczy model gry; obraz wody w silniku to jej ilustracja.
 
-**Rejs.** Świat jest płaski, więc woda nie ma jak opłynąć kadłuba bokiem: szybki okręt pcha przed sobą wał wody, a za rufą
-rozrywa próżnię. Do ok. 4 m/s jedź oknem przez `shift` z prędkością w masce. Szybciej: trzymaj maskę w miejscu, daj w niej
-prędkość 0 i przesuwaj tło przez `sail`.
+**Opływ kadłuba.** Świat jest płaski, więc sam z siebie okręt pcha wodę jak tłok: przy 3 m/s w górę lustro wybrzusza się
+o 9 m. `world.set_flow_around(0, 0.2)` (raz, zaraz po utworzeniu świata) dokłada opływ burtami. Ciśnienie czuje tylko 0,2
+prędkości ścian ciała numer 0, a woda, na którą kadłub nachodzi, zjawia się w miejscu, z którego wychodzi. Z pokładu nad
+lustrem woda spływa w 2-3 s. Woda w przedziałach, rurach i zbiornikach jedzie z okrętem jak dotąd, rakiety pchają wodę całą
+prędkością. Większy ułamek (do 0,5) daje większą falę, `share >= 1` wyłącza.
+
+- Maska musi iść przez `set_solids`, z prędkością zgodną z ruchem; `INTERIOR` to zawsze środek okrętu, `ROCK` nigdy nie jest kadłubem.
+- `OPEN` zamknięte między ścianami (rura lub dziura do 4 m, zbiornik pod stropem) liczy się do środka, reszta to morze.
+- Woda przenoszona na drugą stronę jest przez chwilę poza światem: zwykle kilka, najwyżej ok. 50 m². `Stats::water` ją liczy,
+  `particles` i `dump` nie.
+- Do 8 m/s sprawdzone w testach, do 12 m/s obejrzane; szybciej przesuwaj samo tło przez `sail`.
 
 ## Przeglądarka
 

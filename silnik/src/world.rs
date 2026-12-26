@@ -1,6 +1,7 @@
 //! Swiat: czastki wody i gaz na wspolnej siatce cisnienia. Kolejnosc przebiegow w `substep`.
 
 use crate::api::*;
+use crate::hull::Hull;
 use crate::kit::{Kit, Module, Pass};
 use crate::sight::Sight;
 use bytemuck::{Pod, Zeroable};
@@ -18,6 +19,11 @@ const SPAWNS: usize = 80;
 /// Krokow gradientow sprzezonych na podkrok.
 const ITERS: usize = 6;
 const MARKS: u32 = 96;
+/// Najwiecej oczek, ktore kadlub zostawia za soba w jednej klatce.
+const SPOTS: usize = 8192;
+/// Tyle czastek naraz moze byc w drodze wokol kadluba i tyle najwyzej lustro oddaje w klatce.
+const AROUND: u32 = 8192;
+const GIVE: u32 = 2048;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
@@ -56,6 +62,11 @@ pub(crate) struct Env {
     spill: f32,
     unit: f32,
     per: f32,
+    flow: [f32; 4],
+    hull: [f32; 4],
+    spots: f32,
+    pace: f32,
+    rest: [f32; 2],
     waves: [[f32; 4]; 6],
     src: [Src; SOURCES],
 }
@@ -157,6 +168,13 @@ pub struct World {
     going: bool,
     /// Ile czastek ma miec morze, gdy okno jedzie.
     due: f64,
+    hull: Hull,
+    /// Oczka za rufa i ulamek czastki, ktory im sie jeszcze nalezy.
+    spots: Vec<i32>,
+    short: f32,
+    /// Ile czastek jest w drodze wokol kadluba (spoznione jak pomiary).
+    around: i32,
+    roomy: bool,
     frame_dt: f32,
     sources: Vec<Source>,
     owed: Vec<f32>,
@@ -169,6 +187,8 @@ pub struct World {
     pub(crate) clock: Clock,
     near: Vec<Pass>,
     settle: Pass,
+    weigh: Pass,
+    refill: Pass,
     pour: Pass,
     scatter: Pass,
     dense: Pass,
@@ -218,6 +238,7 @@ impl World {
         kit.storage("spare", cap as u64 * 4 + 4);
         kit.storage("spawns", (SPAWNS * std::mem::size_of::<Spawn>()) as u64);
         kit.storage("tally", 72 * 4);
+        kit.storage("bank", (SPOTS as u64 + 4) * 4);
         for name in ["near", "near_b", "alpha", "q", "qg", "dir", "ad"] {
             kit.storage(name, n * 4);
         }
@@ -324,6 +345,11 @@ impl World {
             moved: true,
             going: false,
             due: 0.0,
+            hull: Hull::default(),
+            spots: vec![],
+            short: 0.0,
+            around: 0,
+            roomy: false,
             frame_dt: 1.0 / 60.0,
             sources: vec![],
             owed: vec![],
@@ -336,6 +362,8 @@ impl World {
             clock,
             near,
             settle: kit.pass(&water, "settle", each, &[]),
+            weigh: kit.pass(&water, "weigh", [1, 1, 1], &[]),
+            refill: kit.pass(&water, "refill", each, &[]),
             pour: kit.pass(&water, "pour", each, &[]),
             scatter: kit.pass(&water, "scatter", each, &[]),
             travel: kit.pass(&water, "travel", each, &[]),
@@ -360,7 +388,7 @@ impl World {
             kit,
             queue: queue.clone(),
         };
-        world.env = Env { w: w as i32, h: h as i32, cell: size.cell, g: G / size.cell, ratio: RATIO, pull: 0.10, unit: size.cell / 0.25, per: per_cell, ..Zeroable::zeroed() };
+        world.env = Env { w: w as i32, h: h as i32, cell: size.cell, g: G / size.cell, ratio: RATIO, pull: 0.10, unit: size.cell / 0.25, per: per_cell, flow: [-1.0, 0.0, 0.0, 0.0], ..Zeroable::zeroed() };
         world.set_sea(Sea::default());
         world.reset(None);
         world
@@ -476,7 +504,7 @@ impl World {
         put("q", bytemuck::cast_slice(&q));
         put("qg", bytemuck::cast_slice(&q));
         let mut e = self.kit.device.create_command_encoder(&Default::default());
-        for name in ["guv", "uv", "dots", "tally", "ride"] {
+        for name in ["guv", "uv", "dots", "tally", "ride", "bank", "alpha"] {
             e.clear_buffer(self.kit.buf(name), 0, None);
         }
         for name in ["gas_a", "gas_b", "gas_mid", "foam_a", "foam_b", "flow"] {
@@ -496,6 +524,10 @@ impl World {
         self.moved = true;
         self.shifted = [0, 0];
         self.stats.particles = full;
+        self.around = 0;
+        self.short = 0.0;
+        self.roomy = false;
+        self.hull.rest();
         self.due = full as f64;
         self.stats.water = full as f32 * self.per();
     }
@@ -524,14 +556,32 @@ impl World {
     pub fn set_solids(&mut self, solids: &[Solid]) {
         assert_eq!(solids.len(), self.mask.len(), "maska ma miec w*h oczek");
         self.mask.copy_from_slice(solids);
+        if self.hull.flow.is_some() {
+            self.hull.mark(&mut self.mask, self.size);
+        }
         self.queue.write_texture(
             self.solids.as_image_copy(),
-            bytemuck::cast_slice(solids),
+            bytemuck::cast_slice(&self.mask),
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(self.size.w * 8), rows_per_image: None },
             self.solids.size(),
         );
         self.moved = true;
         self.going |= solids.iter().any(|s| s.material > 0 && (s.vx != 0 || s.vy != 0));
+    }
+    /// Woda oplywa to cialo takze bokiem, w trzecim wymiarze, ktorego na przekroju nie widac. Cisnienie czuje tylko `share`
+    /// (0..0,5) predkosci jego scian, a reszta wody, na ktora cialo nachodzi, zjawia sie po drugiej stronie; z wynurzonego
+    /// pokladu woda splywa. `share` >= 1 wylacza. Dziala dla maski z `set_solids`.
+    pub fn set_flow_around(&mut self, body: i16, share: f32) {
+        let want = (share < 1.0).then_some((body, share.clamp(0.0, 0.5)));
+        if want == self.hull.flow {
+            return;
+        }
+        self.hull = Hull::default();
+        self.hull.flow = want;
+        let mask = self.mask.clone();
+        let going = self.going;
+        self.set_solids(&mask);
+        self.going = going;
     }
     /// Kto rysuje w niej sam, niech zawola `solids_changed`.
     pub fn solids_texture(&self) -> &wgpu::Texture {
@@ -604,6 +654,7 @@ impl World {
         // Wieksze oczko znosi dluzszy krok: przy 0,5 m wystarcza jeden na 1/30 s.
         let tick = (self.env.unit / 60.0).clamp(1.0 / 60.0, 1.0 / 30.0);
         let n = ((dt / tick - 0.05).ceil() as u32).clamp(1, 4);
+        self.sidestep();
         for k in 0..n {
             self.substep(dt / n as f32, k == 0, k + 1 == n);
         }
@@ -614,6 +665,40 @@ impl World {
             self.going = false;
         }
         self.moved = false;
+    }
+
+    /// Co kadlub zostawil za soba od poprzedniego kroku.
+    fn sidestep(&mut self) {
+        let Some((body, share)) = self.hull.flow else {
+            self.env.flow = [-1.0, 0.0, 0.0, 0.0];
+            return;
+        };
+        let mut spots = std::mem::take(&mut self.spots);
+        spots.clear();
+        if self.moved {
+            let mut hull = std::mem::take(&mut self.hull);
+            hull.left(&self.mask, self.size, self.shifted, |x| self.env.level + self.wave_at(x as f32 + 0.5, 0.0)[0], &mut spots);
+            self.hull = hull;
+        }
+        spots.truncate(SPOTS);
+        self.short += spots.len() as f32 * self.env.per * (1.0 - share);
+        let fill = if spots.is_empty() { 0.0 } else { self.short.floor() };
+        self.short -= fill;
+        // Zapas na jeden rzad oczek w poprzek ruchu.
+        let ([x0, y0, x1, y1], [vx, vy]) = (self.hull.rect.map(|v| v as f32), self.hull.pace.map(|v| v as f32));
+        let row = if vx + vy > 0.0 { ((x1 - x0) * vy + (y1 - y0) * vx) / vx.hypot(vy) * self.env.per * 1.5 } else { 0.0 };
+        self.env.flow = [share, body as f32, fill, row];
+        self.env.hull = [x0, x1, y0, 50.0 / self.size.cell];
+        self.env.spots = spots.len() as f32;
+        self.env.pace = self.frame_dt;
+        if !spots.is_empty() {
+            self.queue.write_buffer(self.kit.buf("bank"), 16, bytemuck::cast_slice(&spots));
+        }
+        self.spots = spots;
+        if !self.roomy {
+            self.roomy = true;
+            self.env.parts = (self.env.parts + AROUND).min(self.cap);
+        }
     }
 
     fn substep(&mut self, dt: f32, first: bool, last: bool) {
@@ -682,7 +767,7 @@ impl World {
         if first && env.level > 0.0 {
             self.due += self.shifted[1] as f64 * self.size.w as f64 * env.per as f64;
         }
-        env.spill = ((self.stats.particles as f64 - self.due) / (self.size.w as f64 * env.per as f64) * 6.0).clamp(-40.0, 40.0) as f32;
+        env.spill = ((self.stats.particles as f64 + self.around as f64 - self.due) / (self.size.w as f64 * env.per as f64) * 6.0).clamp(-40.0, 40.0) as f32;
         let extra = if self.shifted != [0, 0] || env.level < 0.0 { self.size.w * 16 + self.size.h * 16 + (self.shifted[0].unsigned_abs() * self.size.h + self.shifted[1].unsigned_abs() * self.size.w) * 4 } else { 0 };
         env.parts = (env.parts + poured + extra).min(self.cap);
         self.queue.write_buffer(self.kit.buf("env"), 0, bytemuck::bytes_of(env));
@@ -705,8 +790,14 @@ impl World {
             if scrolled {
                 self.slide.iter().for_each(|n| n.run(&mut p));
             }
-            if first && self.going || scrolled || env.carry > 0.0 || env.level < 0.0 || env.src[..list.len()].iter().any(|s| s.kind == 0.0) {
+            // Przy lustrze woda splywa z pokladu i wyrownuje poziom takze wtedy, gdy kadlub stoi.
+            let sides = first && env.flow[0] >= 0.0 && (self.moved || self.around != 0 || env.hull[2] < env.level + 16.0 / env.unit);
+            if sides || first && self.going || scrolled || env.carry > 0.0 || env.level < 0.0 || env.src[..list.len()].iter().any(|s| s.kind == 0.0) {
                 self.settle.run_n(&mut p, each);
+            }
+            if sides {
+                self.weigh.run(&mut p);
+                self.refill.run_n(&mut p, [(env.flow[2] as u32 + GIVE).div_ceil(64), 1, 1]);
             }
             if poured > 0 {
                 self.pour.run_n(&mut p, [poured.div_ceil(64), 1, 1]);
@@ -779,7 +870,7 @@ impl World {
         };
         let mut e = self.kit.device.create_command_encoder(&Default::default());
         let mut at = 0u64;
-        for (name, words) in [("meter", METER), ("push", 48), ("tally", 71), ("spare", 1)] {
+        for (name, words) in [("meter", METER), ("push", 48), ("tally", 70), ("bank", 1), ("spare", 1)] {
             e.copy_buffer_to_buffer(self.kit.buf(name), 0, &slot.buf, at * 4, words as u64 * 4);
             at += words as u64;
         }
@@ -826,7 +917,8 @@ impl World {
                     *b = BodyForce { force: [m[0] as f32 * 16.0, m[1] as f32 * 16.0], moment: m[2] as f32 * 4096.0 };
                 }
                 self.stats.particles = (self.cap as i32 - v[METER + 48 + 71]).max(0) as u32;
-                self.stats.water = self.stats.particles as f32 * per;
+                self.around = v[METER + 48 + 70];
+                self.stats.water = (self.stats.particles as i32 + self.around) as f32 * per;
                 let t: &[u64] = bytemuck::cast_slice(&data[(METER + 48 + 72) * 4..]);
                 let mut gpu: Vec<(&'static str, f32)> = vec![];
                 for (name, i) in &s.marks {

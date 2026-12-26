@@ -12,6 +12,10 @@
 
 @group(0) @binding(11) var<storage, read_write> ride: array<vec2f>;  // o ile czastka juz pojechala razem z pobliskim cialem
 
+@group(0) @binding(12) var<storage, read> alpha: array<f32>;             // ile wody bylo w oczku krok temu
+// Woda w drodze na druga strone kadluba: [0] ile czastek, [1] ile oddac morzu, [2] ile z niego wziac, [3] ile za rufe, dalej oczka za rufa.
+@group(0) @binding(13) var<storage, read_write> bank: array<atomic<i32>>;
+
 struct Spawn { at: vec2f, half: vec2f, v: vec2f, first: u32, count: u32 };
 
 const WF = 4096.0;
@@ -54,6 +58,31 @@ fn free_spot(p: vec2f, s: ptr<function, u32>) -> vec2f {
     return clamp(p, o + 0.05 + 0.25 * roll(s), o + 0.95 - 0.25 * roll(s));
 }
 
+// Czy to cialo woda oplywa bokiem i czy to wolne oczko nalezy do morza, a nie do srodka kadluba.
+fn rounds(m: vec4i) -> bool { return env.flow.x >= 0.0 && m.z > 0 && m.z != 4 && m.w == i32(env.flow.y); }
+fn outer(m: vec4i) -> bool { return m.z == 0 && m.w == 0; }
+fn wet_at(c: vec2i) -> bool {
+    let o = c + vec2i(env.scroll);
+    return inside(o) && alpha[at(o)] > 0.5;
+}
+fn give_up(i: u32) {
+    parts[i] = vec4f(-1000.0, 0.0, 0.0, 0.0);
+    ride[i] = vec2f(0.0);
+    atomicStore(&spare[1 + atomicAdd(&spare[0], 1)], i32(i));
+    atomicAdd(&bank[0], 1);
+}
+// Woda na pokladzie splywa burtami: trzeci wymiar, ktorego tu nie ma. Wybrzuszenie nad plytko zanurzonym kadlubem tez,
+// tylko wolniej. Wynik: jaka czesc na sekunde.
+fn runoff(c: vec2i) -> f32 {
+    let sea = i32(floor(env.level + wave(f32(c.x), 0.0).x));
+    if (c.y >= sea - 1 || f32(c.x) < env.hull.x || f32(c.x) > env.hull.y) { return 0.0; }
+    let deep = i32(40.0 / env.unit);
+    for (var y = c.y + 1; y < c.y + deep; y++) {
+        if (rounds(textureLoad(solid_tex, vec2i(c.x, y), 0))) { return select(0.8 * (1.0 - f32(y - c.y) / f32(deep)), 1.3, y < sea); }
+    }
+    return 0.0;
+}
+
 // Predkosc ciala, przy ktorym jest czastka; z odleglosci zanika.
 fn escort(p: vec2f) -> vec2f {
     let c = vec2i(floor(p));
@@ -63,7 +92,10 @@ fn escort(p: vec2f) -> vec2f {
     let n = near[at(c)];
     if (n == NONE) { return vec2f(0.0); }
     let o = vec2i(i32(n & 0xffffu), i32(n >> 16u));
-    let v = vec2f(textureLoad(solid_tex, o, 0).xy) * 0.01 / env.cell;
+    let wall = textureLoad(solid_tex, o, 0);
+    // Woda morska nie jedzie z kadlubem, ktory ja mija.
+    if (outer(me) && rounds(wall)) { return vec2f(0.0); }
+    let v = vec2f(wall.xy) * 0.01 / env.cell;
     return v * smoothstep(14.0, 5.0, length(vec2f(o - c)));
 }
 
@@ -85,13 +117,48 @@ fn settle(@builtin(global_invocation_id) id: vec3u) {
     }
     let c = vec2i(floor(p.xy));
     if (inside(c)) {
+        if (rounds(textureLoad(solid_tex, c, 0))) {
+            // Kadlub nadszedl: jesli to woda z morza, a nie ze srodka, mija go bokiem.
+            let n = near[at(c)];
+            var sea = n == NONE || outer(textureLoad(solid_tex, vec2i(i32(n & 0xffffu), i32(n >> 16u)), 0));
+            // Przy scianie na jedno oczko srodek bywa rownie blisko; woda ze srodka jedzie z kadlubem, a morska nie.
+            if (!sea && all(ride[id.x] == vec2f(0.0))) {
+                for (var k = 0; k < 4; k++) {
+                    let o = c + select(vec2i(0, k * 2 - 5), vec2i(k * 2 - 1, 0), k < 2);
+                    if (inside(o) && outer(textureLoad(solid_tex, o, 0))) { sea = true; }
+                }
+            }
+            if (sea) {
+                give_up(id.x);
+                return;
+            }
+        }
         let d = escort(p.xy) * env.carry - ride[id.x];
         if (any(d != vec2f(0.0))) {
             var a0 = p.xy + d;
             if (hard_at(a0)) { a0 = free_spot(a0, &seed); }
             if (!hard_at(a0)) { p = vec4f(walk(a0, p.xy), p.zw); }
         }
-        if (hard_at(p.xy)) { p = vec4f(free_spot(p.xy, &seed), p.zw); }
+        let now = vec2i(floor(p.xy));
+        if (hard(now)) { p = vec4f(free_spot(p.xy, &seed), p.zw); }
+        else if (env.flow.x >= 0.0 && env.level > 0.0 && outer(textureLoad(solid_tex, now, 0))) {
+            if (roll(&seed) < runoff(now) * env.pace) {
+                give_up(id.x);
+                return;
+            }
+            // Za rufa zabraklo wody: oddaje ja lustro niedaleko okretu.
+            let want = atomicLoad(&bank[2]);
+            if (want > 0 && wet_at(now) && !wet_at(now - vec2i(0, 1)) && !wet_at(now - vec2i(0, 2)) && !wet_at(now - vec2i(0, 4)) && abs(f32(now.y) - env.level) < 24.0) {
+                let far = max(env.hull.x - p.x, p.x - env.hull.y);
+                let cols = min(env.hull.x, env.hull.w) + min(f32(env.w) - env.hull.y, env.hull.w);
+                if (far > 0.0 && far < env.hull.w && roll(&seed) < min(2.0 * f32(want) / (cols * env.per), 0.6)) {
+                    if (atomicSub(&bank[2], 1) > 0) {
+                        give_up(id.x);
+                        return;
+                    }
+                }
+            }
+        }
     }
     ride[id.x] = vec2f(0.0);
     // Zasysanie.
@@ -107,6 +174,69 @@ fn settle(@builtin(global_invocation_id) id: vec3u) {
         }
     }
     parts[id.x] = p;
+}
+
+// Ile czastek trafi za rufe, a ile odda albo wezmie lustro obok okretu. Maly zapas zostaje:
+// maska rusza sie calymi oczkami, wiec przod i tyl przeskakuja w roznych klatkach.
+@compute @workgroup_size(1)
+fn weigh() {
+    let b = atomicLoad(&bank[0]);
+    let fill = clamp(i32(env.flow.z), 0, max(b + 8000, 0));
+    let left = b - fill;
+    let extra = max(abs(left) - i32(env.flow.w), 0);
+    var n = min(i32(ceil(f32(extra) * select(0.3, 0.03, env.flow.w == 0.0) + f32(abs(left)) * 0.004)), 2048);
+    // Lustro jest ponad oknem: nadmiar uchodzi gora.
+    if (env.level < 0.0) { atomicStore(&bank[0], clamp(left, -4000, 4000)); n = 0; }
+    else if (left > 0) { atomicStore(&bank[0], left - n); }
+    else { atomicStore(&bank[0], left); }
+    atomicStore(&bank[1], select(0, n, left > 0));
+    atomicStore(&bank[2], select(0, n, left < 0));
+    atomicStore(&bank[3], fill);
+}
+@compute @workgroup_size(64)
+fn refill(@builtin(global_invocation_id) id: vec3u) {
+    let behind = i32(env.flow.z);
+    let i = i32(id.x);
+    var seed = id.x * 6151u + env.frame * 50021u;
+    var p = vec2f(0.0);
+    var v = vec2f(0.0);
+    if (i < behind) {
+        if (i >= atomicLoad(&bank[3])) { return; }
+        // Lista oczek jest potasowana; kolejne okrazenia dokladaja po jednej czastce w innej cwiartce.
+        let many = i32(env.spots);
+        let n = u32(atomicLoad(&bank[4 + i % many]));
+        let c = vec2i(i32(n & 0xffffu), i32(n >> 16u));
+        let k = i / many + i % many;
+        p = vec2f(c) + 0.5 * (vec2f(f32(k & 1), f32(((k >> 1) ^ k) & 1)) + vec2f(roll(&seed), roll(&seed)));
+        if (hard(c)) { atomicAdd(&bank[0], 1); return; }
+        let s = near[at(c)];
+        if (s != NONE) { v = vec2f(textureLoad(solid_tex, vec2i(i32(s & 0xffffu), i32(s >> 16u)), 0).xy) * 0.01 / env.cell * env.flow.x; }
+    } else {
+        if (i - behind >= atomicLoad(&bank[1])) { return; }
+        var ok = false;
+        for (var k = 0; k < 6 && !ok; k++) {
+            let far = pow(roll(&seed), 1.4) * env.hull.w;
+            let x = select(env.hull.x - 1.0 - far, env.hull.y + 1.0 + far, roll(&seed) < 0.5);
+            if (x < 0.0 || x >= f32(env.w)) { continue; }
+            var c = vec2i(i32(x), i32(env.level + wave(x, 0.0).x));
+            let up = wet_at(c);
+            for (var j = 0; j < 40; j++) {
+                if (up) { c.y -= 1; if (!wet_at(c)) { break; } }
+                else { if (wet_at(c + vec2i(0, 1))) { break; } c.y += 1; }
+            }
+            if (!inside(c) || hard(c) || wet_at(c)) { continue; }
+            p = vec2f(x, f32(c.y) + 0.5 + 0.45 * roll(&seed));
+            v = wave(x, 0.0).yz;
+            ok = true;
+        }
+        if (!ok) { atomicAdd(&bank[0], 1); return; }
+    }
+    let n = atomicSub(&spare[0], 1);
+    if (n <= 0) { atomicAdd(&spare[0], 1); atomicAdd(&bank[0], 1); return; }
+    let slot = u32(atomicLoad(&spare[n]));
+    parts[slot] = vec4f(p, v);
+    ride[slot] = vec2f(0.0);
+    twist[slot] = vec4f(0.0);
 }
 
 // Nowe czastki ze zrodel wody.

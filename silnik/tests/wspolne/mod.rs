@@ -1,6 +1,7 @@
 //! Karta graficzna bez okna i zrzuty obrazu.
 #![allow(dead_code)]
 mod lodz;
+#[allow(unused_imports)]
 pub use lodz::*;
 
 pub fn gpu() -> (wgpu::Device, wgpu::Queue) {

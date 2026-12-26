@@ -14,6 +14,9 @@ struct Env {
     ride_dt: f32, spill: f32,
     unit: f32,                        // oczko / 0,25 m: stale strojone na pelnej siatce skaluja sie przez to
     per: f32,                         // czastek wody w pelnym oczku
+    flow: vec4f,                      // oplyw bokiem: ulamek predkosci scian (< 0 wylaczony), numer ciala, ile czastek za rufe, zapas
+    hull: vec4f,                      // to cialo: od x, do x, od y; jak daleko od niego morze oddaje i bierze wode
+    spots: f32, pace: f32, rest_a: f32, rest_b: f32, // ile oczek na liscie za rufa, czas klatki
     waves: array<vec4f, 6>,           // amplituda, liczba falowa, czestosc, faza
     src: array<Src, 64>,
 };

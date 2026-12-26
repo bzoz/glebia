@@ -85,6 +85,15 @@ fn body_v(c: vec2i) -> vec2f {
     return vec2f(textureLoad(solid_tex, c, 0).xy) * 0.01 / env.cell;
 }
 
+// Predkosc sciany, jaka widzi wolne oczko po drugiej stronie. Kadlub plynacy przez morze ustepuje wodzie bokiem.
+fn wall_v(solid: vec2i, open: vec2i) -> vec2f {
+    let v = body_v(solid);
+    if (env.flow.x < 0.0 || !inside(solid) || !inside(open)) { return v; }
+    let s = textureLoad(solid_tex, solid, 0);
+    let o = textureLoad(solid_tex, open, 0);
+    return v * select(1.0, env.flow.x, s.z != 4 && s.w == i32(env.flow.y) && o.z == 0 && o.w == 0);
+}
+
 // --- predkosc przed cisnieniem ---
 @compute @workgroup_size(8, 8)
 fn build(@builtin(global_invocation_id) id: vec3u) {
@@ -101,7 +110,7 @@ fn build(@builtin(global_invocation_id) id: vec3u) {
         if (hc || hb) {
             var v = 0.0;
             if (hc && hb) { v = 0.5 * (body_v(c)[axis] + body_v(b)[axis]); }
-            else if (hc) { v = body_v(c)[axis]; } else { v = body_v(b)[axis]; }
+            else if (hc) { v = wall_v(c, b)[axis]; } else { v = wall_v(b, c)[axis]; }
             out_[axis] = v;
             continue;
         }
