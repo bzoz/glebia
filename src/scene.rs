@@ -20,6 +20,8 @@ pub struct Scene {
     solids: Vec<Solid>,
     /// Okno w oczkach: lewy gorny rog w ukladzie swiata (x w prawo, y w dol od lustra).
     corner: [i64; 2],
+    /// Ile metrow okret przeplynal bez okna: przy szybkim rejsie jedzie samo tlo.
+    gone: f64,
     /// Poprzednie polozenie okretu i rakiet, z ktorego wynika predkosc scian.
     last: Option<([f64; 2], f64)>,
     rockets: Vec<[f64; 2]>,
@@ -27,6 +29,9 @@ pub struct Scene {
     wet: Vec<f64>,
     spin: f32,
 }
+
+/// Najszybszy ruch okretu przez wode swiata [m/s].
+const CRUISE: f64 = 3.0;
 
 /// Od ktorej glebokosci zaczyna sie okno swiata.
 fn roof(depth: f64) -> f64 { (-SKY).max(depth - OVER) }
@@ -43,7 +48,7 @@ impl Scene {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, size: Size) -> Scene {
         let n = (size.w * size.h) as usize;
         let artist = Artist::new(device, queue, size.w * 2, size.h * 2);
-        Scene { world: World::new(device, queue, size), artist, lids: vec![], size, solids: vec![Solid::default(); n], corner: [0; 2], last: None, rockets: vec![], seen: 0, wet: vec![], spin: 0.0 }
+        Scene { world: World::new(device, queue, size), artist, lids: vec![], size, solids: vec![Solid::default(); n], corner: [0; 2], gone: 0.0, last: None, rockets: vec![], seen: 0, wet: vec![], spin: 0.0 }
     }
     pub fn size(&self) -> Size { self.size }
     pub fn stats(&self) -> silnik::Stats { self.world.stats() }
@@ -51,11 +56,11 @@ impl Scene {
     /// Okret w metrach okna.
     fn eye(&self, t: &Trial) -> Eye {
         let c = self.size.cell as f64;
-        Eye { at: [(-t.x - self.corner[0] as f64 * c) as f32, (t.depth - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: t.angle() as f32 }
+        Eye { at: [(-t.x - self.gone - self.corner[0] as f64 * c) as f32, (t.depth - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: t.angle() as f32 }
     }
     fn missile(&self, f: &Flight) -> Eye {
         let c = self.size.cell as f64;
-        Eye { at: [(-f.x - self.corner[0] as f64 * c) as f32, (-f.y - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: -f.tilt as f32 }
+        Eye { at: [(-f.x - self.gone - self.corner[0] as f64 * c) as f32, (-f.y - self.corner[1] as f64 * c) as f32], k: 1.0, tilt: -f.tilt as f32 }
     }
 
     /// Jedna klatka: `dt` to czas proby, ktory wlasnie minal.
@@ -63,16 +68,23 @@ impl Scene {
         let c = self.size.cell as f64;
         let (w, h) = (self.size.w as i64, self.size.h as i64);
         let mid = (shape.nose() + shape.tail()) / 2.0;
+        // Swiat nie przyspiesza razem z czasem proby, wiec sciany moga sie poruszac szybciej niz naprawde.
+        let step = dt.min(real);
+        // W plaskim swiecie szybki kadlub pcha przed soba wal wody, wiec nadmiar drogi przejmuje tlo.
+        if let (Some((p, _)), true) = (self.last, step > 0.0) {
+            let way = -t.x - self.gone - p[0];
+            let over = way - way.clamp(-CRUISE * step, CRUISE * step);
+            self.gone += over;
+            self.world.sail([over as f32, 0.0]);
+        }
+        let at = [-t.x - self.gone, t.depth];
         // Okno stoi, dopoki okret nie odjedzie o cale oczko.
-        let want = [((-t.x - mid) / c).round() as i64 - w / 2, (roof(t.depth) / c).round() as i64];
+        let want = [((at[0] - mid) / c).round() as i64 - w / 2, (roof(t.depth) / c).round() as i64];
         let fresh = self.last.is_none() || t.events.len() < self.seen || (0..2).any(|i| (want[i] - self.corner[i]).abs() > 24) || self.wet.len() != t.holds.len();
         let by = [want[0] - self.corner[0], want[1] - self.corner[1]];
         self.corner = want;
         self.world.set_sea(silnik::Sea { level: (-want[1] as f64 * c) as f32, waves: t.sea.wave.height as f32, wind: 4.0, night: 0.6 });
 
-        // Swiat nie przyspiesza razem z czasem proby, wiec sciany moga sie poruszac szybciej niz naprawde.
-        let step = dt.min(real);
-        let at = [-t.x, t.depth];
         let v = match self.last { Some((p, _)) if !fresh && step > 0.0 => [0, 1].map(|i| ((at[i] - p[i]) / step).clamp(-12.0, 12.0) as f32), _ => [0.0; 2] };
         let turn = match self.last { Some((_, a)) if !fresh && step > 0.0 => ((t.angle() - a) / step).clamp(-0.5, 0.5) as f32, _ => 0.0 };
         self.last = Some((at, t.angle()));
@@ -155,7 +167,7 @@ impl Scene {
         let (d, long) = (t.sheet.rocket.diameter, t.sheet.rocket.length);
         self.rockets.resize(t.flights.len(), [f64::NAN; 2]);
         for (i, f) in t.flights.iter().enumerate() {
-            let now = [-f.x, -f.y];
+            let now = [-f.x - self.gone, -f.y];
             let was = std::mem::replace(&mut self.rockets[i], now);
             if matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke)) { continue }
             let e = self.missile(f);

@@ -73,7 +73,12 @@ fn story(t: &Trial) -> (String, Col) {
         Fate::Flew => "Rakieta leci. Na poligonie wyląduje za kilkanaście minut.".to_string(),
     };
     let c = NIGHT.text;
-    let Some((at, e)) = t.events.last().copied() else { return ("Okręt leży na wodzie. Puste zbiorniki balastowe trzymają go na powierzchni. Ustaw głębokość, żeby się zanurzyć.".into(), c) };
+    // Bez zadnego zdarzenia liczy sie samo polozenie.
+    let Some((at, e)) = t.events.last().copied() else {
+        if t.venting { return ("Powietrze ucieka górą, a woda wchodzi do balastu dołem.".into(), c) }
+        if !t.surfaced() { return ("Okręt wisi w wodzie: waży tyle, ile woda, którą wypiera.".into(), c) }
+        return ("Okręt leży na wodzie. Puste zbiorniki balastowe trzymają go na powierzchni. Ustaw głębokość, żeby się zanurzyć.".into(), c);
+    };
     let old = t.time - at > 40.0;
     match e {
         Event::Crushed(_) => ("Kadłub nie wytrzymał ciśnienia. Najdłuższy przedział zgniotło pierwszy.".into(), RED),

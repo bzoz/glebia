@@ -114,6 +114,7 @@ impl App {
             "gotowiec" => self.open(match rest { "pierwszy" => Project::first(), "fala" => Project::under(), _ => Project::sixteen() }),
             "schemat" => self.real = false,
             "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
+            "rejs" => self.trial.as_mut().expect("proba").t.orders.speed = rest.parse::<f64>().unwrap() * KNOT,
             "wybierz" => self.design.chosen = self.sheet.parts.iter().find(|p| p.name == rest).map(|p| p.owner),
             // Sama proba bez rysowania, tyle sekund.
             "skok" => { let v = self.trial.as_mut().expect("proba"); v.t.orders.depth = v.aim_depth; for _ in 0..(rest.parse::<f32>().unwrap() * 50.0) as u32 { v.t.step(0.02) } }
