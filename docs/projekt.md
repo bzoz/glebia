@@ -614,18 +614,25 @@ Do tego poszycie 869, grodzie 148, osprzęt 1262, kadłub lekki 283, sonar 100, 
 Krótkie, osobne od zadań i zawsze dostępne nad ich listą (`src/screens/lesson.rs`). Nie blokują zadań i nie dają medali.
 
 - Gracz dostaje pożyczony okręt i spokojne morze. Jego projekt, zadanie i próba czekają z boku i wracają po samouczku.
-- Jeden krok to jedna czynność. Krok kończy się sam, gdy gracz ją zrobi; „Dalej” jest tylko tam, gdzie wystarczy przeczytać.
+- Jeden krok to jedna czynność i jej powód. Krok kończy się sam, gdy gracz ją zrobi; „Dalej” jest tylko tam, gdzie wystarczy przeczytać.
+- Następna karta zaczyna się od skutku z liczbą z modelu, na przykład „Zasięg wzrósł z 1374 do 2523 km”. Gracz widzi, co dała jego zmiana.
+- Błąd, który uczy, pokazujemy celowo: kadłub pęka za głęboko, a rakieta odpalona w biegu się przewraca. Zaraz potem gracz go naprawia.
 - Ramka pokazuje właściwy przycisk. Gdy jest on poza widoczną częścią panelu, strzałka mówi, w którą stronę przewinąć.
-- Zepsuta próba nie kończy samouczka: karta prosi o „Od nowa” i wraca do pierwszego kroku w morzu.
+- Na telefonie trzymanym pionowo karta przechodzi na górę, gdy zasłoniłaby okręt. W czasie lotu rakiety stoi na dole.
+- Nieudana próba nie kończy samouczka: karta podaje przyczynę i prosi o „Od nowa”. Samouczek cofa się tylko do początku tego wyjścia w morze, a poprawki w projekcie zostają.
+- O wyniku mówi karta samouczka, więc zwykła karta wyniku próby się nie pokazuje.
+- Na końcu jest karta „Samouczek zaliczony”: wynik gracza, trzy rzeczy, które już umie, i zadanie, w którym się przydadzą. Samouczek zalicza się, gdy ta karta się pojawi. Stąd można iść do następnego, powtórzyć go albo wrócić do listy.
+- Liczby w tekstach sprawdza `tests/samouczki.rs`. Ten sam test przechodzi każdy samouczek na dużym ekranie i na telefonie trzymanym pionowo i poziomo.
 
 | Samouczek | Czego uczy |
 |---|---|
 | Zanurz się i wróć | głębokość, przewijanie, wskaźniki z rachunkiem, start z windy |
-| Wzmocnij kadłub | części okrętu, poszycie, równoważenie ołowiem, próba głębokości |
-| Strzał spod wody | głębokość pokrywy, zapas powietrza, wyrzut i zapłon nad falą |
-| Rakieta na dwa człony | zasięg, drugi człon, długość rakiety, siła wyrzutu |
+| Wzmocnij kadłub | co się dzieje za głęboko, poszycie, równoważenie ołowiem, powrót na tę samą głębokość |
+| Strzał spod wody | głębokość pokrywy, prąd wody a rakieta, wyrzut i zapłon nad falą, zapas powietrza |
+| Taniej, a tak samo dobrze | mniejszy reaktor, krótszy kadłub, koszt, sprawdzenie na próbie |
+| Rakieta na dwa człony | zasięg, drugi człon, długość rakiety, dopasowanie okrętu, własny strzał |
 | Płyń po cichu | kawitacja, głębokość i prędkość a hałas |
-| Osiem strzałów z rzędu | odstęp salwy, zapowiedź, prędkość a trzymanie głębokości |
+| Osiem strzałów z rzędu | kolejność i odstęp salwy, zapowiedź, prędkość a trzymanie głębokości |
 
 ---
 

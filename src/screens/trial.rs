@@ -218,6 +218,8 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     let mute = u.mute;
     u.mute |= v.card.is_some();
     v.run(if v.card.is_some() { 0.0 } else { dt }, (f[3] / (f[2] - 66.0 * s)) as f64, a.live);
+    // W samouczku o wyniku mowi jego karta.
+    if a.lesson.is_some() { v.card = None }
     v.field = f;
     v.at = f[0] + (f[2] - 66.0 * s) / 2.0 + (a.shape.nose() + a.shape.tail()) as f32 / 2.0 * (f[3] / v.high as f32);
     u.p.clip(Some(f));

@@ -9,7 +9,7 @@ use crate::ui::*;
 const GOLD: u32 = 0xE9B63A;
 
 /// Kolko celu: puste, wypelniane postepem albo z ptaszkiem.
-fn tick(u: &mut Ui, x: f32, y: f32, r: f32, s: &State) {
+pub fn tick(u: &mut Ui, x: f32, y: f32, r: f32, s: &State) {
     u.p.disc(x, y, r, if s.done() { GREEN } else { u.l.edge });
     if s.done() {
         for (a, b) in [([-0.42, 0.02], [-0.1, 0.36]), ([-0.1, 0.36], [0.45, -0.32])] { u.p.line([x + a[0] * r, y + a[1] * r], [x + b[0] * r, y + b[1] * r], r * 0.26, INK) }
