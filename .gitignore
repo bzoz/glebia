@@ -2,3 +2,4 @@ target/
 target-*/
 filmy/
 __pycache__/
+docs/wzor/
