@@ -14,6 +14,27 @@ pub enum Tab { Orders, Design, Rocket, Trial }
 /// Dokladnosci swiata od najlepszej, wszystkie na 240 x 135 m.
 const GRAINS: [Setup; 4] = [Setup::HIGH, Setup::MEDIUM, Setup::LOW, Setup { per_cell: 2, ..Setup::LOW }];
 
+/// Pilnuje, czy karta nadaza. Mediana, bo pojedyncze dlugie klatki (budowa programow karty, ukryta karta) nic nie znacza.
+#[derive(Default)]
+pub struct Pace { skip: usize, times: Vec<f32>, good: bool, bad: u32 }
+impl Pace {
+    /// Oddaje czas klatki, gdy trzeba zmniejszyc dokladnosc. Na starcie po ok. 45 klatkach, a gdy juz bylo dobrze,
+    /// dopiero po trzech wolnych seriach z rzedu, zeby chwilowe obciazenie komputera nie psulo obrazu.
+    pub fn slow(&mut self, lag: f32) -> Option<f32> {
+        if self.skip < 15 { self.skip += 1; return None }
+        self.times.push(lag);
+        if self.times.len() < 30 { return None }
+        let mut t = std::mem::take(&mut self.times);
+        t.sort_by(f32::total_cmp);
+        let mid = t[t.len() / 2];
+        if mid <= 1.0 / 33.0 { (self.good, self.bad) = (true, 0); return None }
+        self.bad += 1;
+        if self.good && self.bad < 3 { return None }
+        *self = Pace::default();
+        Some(mid)
+    }
+}
+
 pub struct App {
     paint: Option<Paint>,
     scroll: Scroll,
@@ -30,7 +51,9 @@ pub struct App {
     /// Dokladnosc swiata: 0 najlepsza; spada, gdy karta nie nadaza.
     pub grain: usize,
     /// Sredni czas klatki [s] i ile klatek juz trwa pomiar.
-    pace: (f32, u32),
+    pace: Pace,
+    /// Prawdziwy czas ostatniej klatki [s], nieprzyciety. Zero wylacza dobieranie dokladnosci.
+    pub lag: f32,
     /// Karta bez obliczen (WebGL): zostaje schemat.
     pub flat: bool,
     pub time: f32,
@@ -67,7 +90,7 @@ impl App {
         let project = Project::under();
         let sheet = project.sheet();
         App {
-            paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: (0.0, 0), flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Orders,
+            paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: Pace::default(), lag: 0.0, flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Orders,
             shape: Shape::of(&project, &sheet), sheet, settled: project.clone(), project, undo: vec![], redo: vec![],
             design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, kept: None, lesson: None, learned: Default::default(), taught: false, toast: None,
         }
@@ -143,11 +166,7 @@ impl App {
             scene.step(&v.t, &self.shape, v.chase, v.spent, dt as f64);
             scene.draw(&v.t, out, press.format, v.field, v.at, (v.cam[1], v.high));
             under = true;
-            // Przez pierwsze klatki karta dopiero sie rozpedza.
-            self.pace.1 += 1;
-            if self.pace.1 > 40 { self.pace.0 += (dt - self.pace.0) * if self.pace.1 == 41 { 1.0 } else { 0.03 } }
-            if self.pace.1 > 130 && self.pace.0 > 1.0 / 33.0 {
-                let slow = std::mem::take(&mut self.pace).0;
+            if let Some(slow) = self.pace.slow(self.lag) {
                 if self.grain + 1 < GRAINS.len() { self.grain += 1 } else if slow > 1.0 / 12.0 { self.real = false; self.say("Karta nie nadąża za cząstkami, więc wracam do schematu.") }
             }
         }

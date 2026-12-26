@@ -130,7 +130,8 @@ impl Shell {
         let Some(s) = &mut self.s else { return };
         self.app.dpi = s.window.scale_factor() as f32;
         // Po przerwie nie nadrabiamy calego czasu naraz.
-        let dt = self.last.elapsed().as_secs_f32().min(0.05);
+        self.app.lag = self.last.elapsed().as_secs_f32();
+        let dt = self.app.lag.min(0.05);
         self.last = Instant::now();
         match s.surface.get_current_texture() {
             Ok(t) => {
