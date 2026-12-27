@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#123472">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="Głębia: zaprojektuj okręt podwodny, zanurz go i wystrzel rakietę spod wody.">
+<link rel="icon" href="data:,">
+<title>Głębia</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1730; overscroll-behavior: none; }
+body { position: fixed; inset: 0; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#stan { position: absolute; z-index: 1; inset: 0; display: flex; align-items: center; justify-content: center; padding: 2rem; color: #eef3fc; background: #0b1730; font: 1.1rem system-ui, sans-serif; text-align: center; white-space: pre-wrap; }
+#stan[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="stan">Wczytuję…</div>
+<script>
+// Jezyk: wybor gracza, a bez niego jezyk przegladarki. Pamiec bywa wylaczona.
+{
+  let saved = null;
+  try { saved = localStorage.getItem('glebia-jezyk'); } catch (e) {}
+  const show = en => {
+    document.documentElement.lang = en ? 'en' : 'pl';
+    document.querySelector('meta[name=description]').content = en ? 'Głębia: design a submarine, dive it and launch a missile from under water.' : 'Głębia: zaprojektuj okręt podwodny, zanurz go i wystrzel rakietę spod wody.';
+  };
+  show(saved ? saved === 'en' : !/^pl\b/i.test(navigator.language || 'pl'));
+  window.angielski = () => document.documentElement.lang === 'en';
+  window.mow = en => { show(en); try { localStorage.setItem('glebia-jezyk', en ? 'en' : 'pl'); } catch (e) {} };
+  // Dzwiek: gra liczy probki, a strona uklada je jedne za drugimi. Przegladarka pozwala grac dopiero po dotknieciu strony.
+  // `next` to numer probki, na ktorej konczy sie to, co juz zamowione; liczba calkowita, zeby miedzy kawalkami nic nie trzaskalo.
+  let ctx = null, next = 0, rate = 32000;
+  const wake = () => {
+    try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)({ sampleRate: rate }); if (ctx.state !== 'running') ctx.resume(); } catch (e) { console.info('dzwiek:', String(e)); }
+  };
+  for (const e of ['pointerdown', 'pointerup', 'touchend', 'keydown']) addEventListener(e, wake, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => { if (ctx) document.hidden ? ctx.suspend() : ctx.resume(); });
+  window.brakuje = r => {
+    rate = r;
+    if (!ctx || ctx.state !== 'running') return 0;
+    // Zapas na dluzsza klatke, czyli tez opoznienie dzwieku; po przerwie zaczyna od nowa.
+    if (next / rate < ctx.currentTime) next = Math.ceil((ctx.currentTime + 0.03) * rate);
+    return Math.max(0, Math.floor((ctx.currentTime + 0.16) * rate) - next);
+  };
+  window.graj = t => {
+    const b = ctx.createBuffer(1, t.length, rate), s = ctx.createBufferSource();
+    b.copyToChannel(new Float32Array(t), 0);
+    s.buffer = b; s.connect(ctx.destination); s.start(next / rate);
+    next += t.length;
+  };
+  if (window.angielski()) document.getElementById('stan').textContent = 'Loading…';
+}
+</script>
+<script type="module">
+// Numer wersji w adresie: bez niego przegladarka moze polaczyc stara strone z nowa gra.
+import init from './glebia.js?v=b9f93b1';
+const box = document.getElementById('stan');
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('wheel', e => e.preventDefault(), { passive: false });
+addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && ['KeyS', 'KeyZ', 'KeyY'].includes(e.code)) e.preventDefault();
+  if (['Space', 'Backspace', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+});
+// Safari ma wlasny gest powiekszania strony.
+addEventListener('gesturestart', e => e.preventDefault());
+// Gra wola to po pierwszej klatce albo gdy nie moze ruszyc.
+window.gotowe = () => { box.hidden = true; const c = document.querySelector('canvas'); if (c) { c.tabIndex = 0; c.focus(); } };
+window.blad = t => { box.textContent = (window.angielski() ? 'The game could not start.' : 'Nie udało się uruchomić gry.') + '\n\n' + t; box.hidden = false; };
+// Przegladarka miewa chwilowa odmowe WebGPU, zwykle gdy jej proces graficzny dopiero wstaje. Bez ponawiania
+// gra na cala sesje zostalaby ze schematem. Odpowiedz pusta to zwykle brak obslugi, wiec probujemy tylko raz wiecej.
+if (navigator.gpu && !location.search.includes('gl')) {
+  for (let i = 0, none = 0; i < 10 && none < 2; i++) {
+    try { if (await navigator.gpu.requestAdapter()) break; none++; } catch (e) { console.info('WebGPU: ponawiam', String(e)); }
+    await new Promise(r => setTimeout(r, 300));
+  }
+}
+try {
+  await init({ module_or_path: 'glebia_bg.wasm?v=b9f93b1' });
+} catch (e) {
+  // winit wychodzi z funkcji glownej wyjatkiem, ktory nie jest bledem.
+  if (!String(e).includes('Using exceptions for control flow')) window.blad(e);
+}
+</script>
+</body>
+</html>
