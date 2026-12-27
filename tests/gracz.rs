@@ -78,3 +78,15 @@ fn play(id: &str) {
 #[test] fn daleko() { play("daleko") }
 #[test] fn olbrzym() { play("olbrzym") }
 #[test] fn mistrz() { play("mistrz") }
+/// Slaby okret w trudnym zadaniu: gra nie wysyla go na zgniecenie, tylko z powrotem do projektu.
+#[test]
+fn slaby_okret_wraca_do_projektu() {
+    let mut p = Player { a: App::new(), log: vec![] };
+    p.a.open(Project::first());
+    p.a.take(Some(ALL.iter().position(|o| o.id == "daleko").unwrap()));
+    p.a.go(Tab::Trial);
+    p.wait(0.5);
+    assert!(p.find("Zejdź na").is_none());
+    p.click("Popraw okręt");
+    assert!(p.a.tab == Tab::Design);
+}

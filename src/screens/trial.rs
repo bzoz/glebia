@@ -123,6 +123,11 @@ impl View {
         t.crushed.is_none() && !t.stuck && self.still() && t.depth < 0.95 * t.sheet.crush && (!self.there() || self.cruise())
     }
     /// Glebokosc najblizszego niezrobionego celu; `true`, gdy chodzi o pokrywe.
+    /// Czy okretowi na starcie proby brakuje czegos, czego zadanie wymaga od samego projektu.
+    fn unfit(&self) -> bool {
+        let t = &self.t;
+        self.run.as_ref().is_some_and(|r| t.events.is_empty() && t.surfaced() && !t.venting && r.order.wants(&t.project, &t.sheet).iter().any(|w| !w.ok))
+    }
     fn next_depth(&self) -> Option<(f64, bool)> {
         let r = self.run.as_ref()?;
         let from = r.first()?;
@@ -186,6 +191,10 @@ impl View {
     }
 }
 
+fn tell(v: &View) -> (String, Col) {
+    if v.unfit() { return ("Zadanie wymaga więcej, niż ten okręt ma. Stuknij Popraw: żółte wiersze w projekcie pokażą, czego brakuje.".into(), ACCENT) }
+    story(&v.t)
+}
 fn story(t: &Trial) -> (String, Col) {
     let why = |f: &Flight, e: Fate| match e {
         Fate::Sank => "Rakieta nie doszła do powierzchni. Podejdź płycej albo zwiększ ciśnienie wyrzutu.".to_string(),
@@ -299,7 +308,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
             v.t.voyage(days);
             // Zapowiedz salwy liczyla tez rakiety, ktore sie zepsuly.
             (v.veil, v.cast) = (1.0, None);
-            a.say(story(&v.t).0);
+            a.say(tell(&v).0);
         }
     }
     if v.word == "projekt" { v.word.clear(); a.tab = crate::app::Tab::Design }
@@ -416,8 +425,10 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
         u.p.frame(r[0], r[1], r[2], r[3], 5.0 * s, 1.0 * s, alpha(u.l.edge, 0.4));
         u.p.center(112.0 * s, r[1] + 22.0 * s, "Głębokość ustawiona", 14.0 * s, Regular, alpha(u.l.sub, 0.5));
     } else {
+        // Na glebokosc, na ktorej kadlub przecieka, prowadzi tylko suwak: przycisk odsyla do projektu.
+        let weak = goal.as_ref().is_some_and(|q| q.1 >= LEAK * v.t.sheet.crush) && v.t.surfaced();
         let (name, d) = goal.unwrap_or_else(|| if v.aim_depth > 0.0 { up() } else { hatch(25.0) });
-        if u.button(r, &name, false) { v.aim_depth = d }
+        if weak { if u.button(r, "Popraw okręt", false) { v.word = "projekt".into() } } else if u.button(r, &name, false) { v.aim_depth = d }
     }
     y += 40.0 * s;
     if v.dull() { if u.button([10.0 * s, y, 205.0 * s, 34.0 * s], if v.cruise() { "Przewiń rejs" } else { "Przewiń do celu" }, false) || u.i.key(Key::F) { v.skip() } } else { u.p.frame(10.0 * s, y, 205.0 * s, 34.0 * s, 5.0 * s, 1.0 * s, alpha(u.l.edge, 0.4)); u.p.center(112.0 * s, y + 22.0 * s, "Przewiń do celu", 14.0 * s, Regular, alpha(u.l.sub, 0.5)) }
@@ -609,7 +620,7 @@ fn right(v: &mut View, u: &mut Ui, b: R) {
     u.text(x, y - 6.0 * s, &format!("najgłośniejsze: {loud}"), 12.5, Regular, u.l.sub);
     y += 30.0 * s;
     u.text(x, y, "Co się dzieje", 16.0, Bold, u.l.text);
-    let (text, c) = story(t);
+    let (text, c) = tell(v);
     y = u.p.wrap(x, y + 24.0 * s, wide, &text, 14.5 * s, c) + 14.0 * s;
     u.text(x, y, "Skąd ta liczba?", 14.0, Bold, ACCENT);
     let from = y;
