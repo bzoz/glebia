@@ -17,9 +17,14 @@ const BREACH: f64 = 0.15;
 pub const LEG: f64 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sea { pub wave: Wave, pub bottom: f64 }
+pub struct Sea {
+    pub wave: Wave,
+    pub bottom: f64,
+    /// Grubosc lodu [m]; zero to otwarte morze.
+    pub ice: f64,
+}
 impl Default for Sea {
-    fn default() -> Self { Sea { wave: Wave { height: 1.5, period: 7.0 }, bottom: 600.0 } }
+    fn default() -> Self { Sea { wave: Wave { height: 1.5, period: 7.0 }, bottom: 600.0, ice: 0.0 } }
 }
 
 /// Czego chce gracz.
@@ -54,6 +59,8 @@ pub enum Fate {
     Toppled,
     /// Pekla w rurze.
     Broke,
+    /// Uderzyla w lod.
+    Ice,
     Flew,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,7 +125,9 @@ impl Swing {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Open(usize), Fired(usize), Broached(usize), Ignited(usize), Ended(usize, Fate), Voyage, Trouble(Trouble), Fixed(Trouble) }
+pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Open(usize), Fired(usize), Broached(usize), Ignited(usize), Ended(usize, Fate), Voyage, Trouble(Trouble), Fixed(Trouble),
+    /// Kiosk oparl sie o lod, lod pekl, a slaby kiosk sie przy tym zgniotl.
+    Stuck, Cracked, Bent }
 
 /// Niespodzianka: awaria, ktora nie wynika z projektu, ale od projektu zalezy, co wtedy zrobic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +192,13 @@ pub struct Trial {
     pub trouble: Option<(Trouble, f64)>,
     /// Awaria, ktora dopiero przyjdzie, i po ilu sekundach spokojnego plywania pod woda.
     pub due: Option<(Trouble, f64)>,
+    /// Przerebel: od ktorego do ktorego metra drogi.
+    pub gap: Option<[f64; 2]>,
+    /// Czy kiosk opiera sie teraz o lod i z jaka sila wypor go pcha [t].
+    pub stuck: bool,
+    pub push: f64,
+    /// Czy szasowano, zanim lod pekl.
+    pub blew: bool,
 }
 
 impl Trial {
@@ -230,6 +246,10 @@ impl Trial {
             days: 0.0,
             trouble: None,
             due: None,
+            gap: None,
+            stuck: false,
+            push: 0.0,
+            blew: false,
             project: project.clone(),
             sheet,
         };
@@ -290,6 +310,53 @@ impl Trial {
         for &i in order.iter().take(n - self.project.rocket.ready(n as u32, self.days) as usize) { if self.tubes[i] == TubeState::Ready { self.tubes[i] = TubeState::Dead } }
         self.say(Event::Voyage);
     }
+    /// Sila potrzebna do przebicia lodu [t].
+    pub fn hard(&self) -> f64 { 100.0 * self.sea.ice.powi(2) }
+    /// Czy w tym miejscu drogi nad woda nie ma lodu.
+    pub fn open(&self, x: f64) -> bool { self.sea.ice <= 0.0 || self.gap.is_some_and(|g| (g[0]..=g[1]).contains(&x)) }
+    /// Od rufy do dziobu, liczac od srodka czesci walcowej.
+    fn ends(&self) -> [f64; 2] { let half = (self.sheet.length - 3.5 * self.sheet.outer) / 2.0; [-half - 2.2 * self.sheet.outer, half + 1.3 * self.sheet.outer] }
+    /// Lod w tym miejscu drogi, do rysowania: gorna i dolna krawedz [m pod lustrem]. W przereblu plywaja kawalki kry.
+    pub fn floe(&self, x: f64) -> Option<[f64; 2]> {
+        let h = self.sea.ice;
+        if h <= 0.0 { return None }
+        let rough = 0.12 * (x * 0.31).sin() + 0.10 * (x * 0.83 + 1.0).sin();
+        if self.open(x) {
+            let e = self.ends();
+            if self.depth - self.sheet.outer / 2.0 - self.sheet.sail() < h + 1.0 && (e[0] - 1.0..e[1] + 1.0).contains(&(x - self.x)) { return None }
+            let (i, at) = ((x / 3.2).floor(), (x / 3.2).rem_euclid(1.0));
+            let dice = (i * 0.618034).rem_euclid(1.0);
+            let bob = 0.12 * (self.time * 1.1 + i).sin() + 0.25 * (dice - 0.3) * (at - 0.5);
+            return (dice < 0.6 && (0.06..0.7 + 0.24 * dice).contains(&at)).then_some([bob - 0.15 * h, bob + 0.75 * h]);
+        }
+        Some([-0.12 * h + 0.3 * rough, 0.9 * h + rough])
+    }
+    /// Lod nad okretem: podpiera kiosk, dopoki wypor go nie zlamie.
+    fn ice(&mut self, push: f64) {
+        self.push = push;
+        let was = std::mem::take(&mut self.stuck);
+        if self.sea.ice <= 0.0 { return }
+        let (ends, half) = (self.ends(), self.sheet.outer / 2.0);
+        // W przereblu okret nie ma dokad plynac: krawedz lodu go zatrzymuje.
+        if let Some(g) = self.gap.filter(|g| self.depth - half - self.sheet.sail() < self.sea.ice && (g[0] - self.x - ends[0]).abs() < 20.0) {
+            self.v = (self.v * 0.98 - 0.01).max(0.0);
+            let at = self.x.clamp(g[0] - ends[0], g[1] - ends[1]);
+            if at != self.x { (self.x, self.v) = (at, 0.0) }
+        }
+        if ends.iter().all(|e| self.open(self.x + e)) {
+            return;
+        }
+        let roof = 0.9 * self.sea.ice + half + self.sheet.sail();
+        if self.depth > roof + if was { 0.05 } else { 0.0 } { return }
+        if push >= self.hard() {
+            self.gap = Some([self.x + ends[0] - 5.0, self.x + ends[1] + 5.0]);
+            self.say(Event::Cracked);
+            if !self.project.boat.sail_ice { self.say(Event::Bent) }
+            return;
+        }
+        (self.depth, self.w, self.stuck) = (roof.max(self.depth), self.w.max(0.0), true);
+        if !was { self.say(Event::Stuck) }
+    }
     /// Zaczyna awarie. Naprawia sie sama, jezeli okret tyle wytrzyma.
     pub fn strike(&mut self, q: Trouble) {
         if self.trouble.is_some() || self.crushed.is_some() { return }
@@ -327,6 +394,7 @@ impl Trial {
             return None;
         }
         if t.launch == Launch::Air && self.need(t.pressure) > self.air { return Some("Za mało powietrza w butlach. Naładujesz je na powierzchni".into()) }
+        if !self.open(self.x) { return Some("Nad wyrzutniami jest lód".into()) }
         if self.hatch() < 0.0 { return None }
         let s = eject(&self.sheet.slug, self.hatch(), t.pressure, self.v, &self.sea.wave);
         if s.g > 10.0 { return Some("Rakieta pęknie w rurze".into()) }
@@ -448,6 +516,10 @@ impl Trial {
         let rub = 0.5 * RHO * 0.85 * l * s.outer * self.w * self.w.abs() + if afloat { 0.35 * m * self.w } else { 0.0 };
         self.w += (net - rub) / (2.0 * m) * DT;
         self.depth += self.w * DT;
+        let push = lift - (m + load - self.pumped);
+        self.blew |= self.orders.blow && self.gap.is_none();
+        self.ice(push);
+        let s = &self.sheet;
 
         // Trym.
         let inertia = 2.0 * m * l * l / 16.0;
@@ -536,7 +608,8 @@ impl Trial {
             match self.tubes[i] {
                 TubeState::Busy { left, all } if left > DT => self.tubes[i] = TubeState::Busy { left: left - DT, all },
                 TubeState::Busy { .. } => self.launch(i, &tube, mass),
-                TubeState::Empty { water } if tube.launch != Launch::Lift && self.hatch() > 0.0 => {
+                // Po strzalach z powierzchni zaloga zalewa puste rury przed zanurzeniem, inaczej okret bylby za lekki.
+                TubeState::Empty { water } if tube.launch != Launch::Lift && (self.hatch() > 0.0 || self.orders.depth > 0.0) => {
                     self.tubes[i] = TubeState::Empty { water: (water + refill / if tube.wet { 1.0 } else { 5.0 } * DT).min(refill) }
                 }
                 _ => {}
@@ -607,7 +680,8 @@ impl Trial {
     /// Ten sam strzal jeszcze raz, w tej samej chwili fali, ale z tym, co zmieni `change`: predkoscia `v`, glebokoscia,
     /// katem, wyrzutnia albo rakieta. Okret trzyma predkosc i kat, powietrza nie brakuje. Kosztuje do ok. 1 ms: nie co klatke.
     pub fn again(&self, f: &Flight, change: impl Fn(&mut Trial)) -> Flight {
-        let mut t = Trial::new(&self.project, self.sea);
+        // Rachunek dotyczy samej wody i lotu, bez lodu.
+        let mut t = Trial::new(&self.project, Sea { ice: 0.0, ..self.sea });
         t.sheet = self.sheet.clone();
         (t.dummy, t.fixed, t.time, t.v, t.air) = (self.dummy, true, f.time, f.speed, f64::MAX);
         t.depth = f.hatch + t.sheet.outer / 2.0 + t.sheet.hump;
@@ -645,7 +719,8 @@ impl Trial {
                     (f.y, f.vy, f.tilt, f.spin) = (-q.depth, q.v, q.tilt, q.spin);
                     f.vx -= f.vx * 0.8 * dt;
                     f.x += (f.vx - f.vy * f.tilt.sin()) * dt;
-                    if f.y - s.length / 2.0 >= 0.0 { f.phase = Phase::Coast { t: 0.0 }; f.vx -= f.vy * f.tilt.sin() }
+                    if f.y + s.length / 2.0 > -0.9 * self.sea.ice && !self.open(f.x) { f.phase = Phase::Done(Fate::Ice) }
+                    else if f.y - s.length / 2.0 >= 0.0 { f.phase = Phase::Coast { t: 0.0 }; f.vx -= f.vy * f.tilt.sin() }
                     else if f.vy <= 0.0 { f.phase = Phase::Done(Fate::Sank) }
                 }
                 Phase::Coast { t } => {

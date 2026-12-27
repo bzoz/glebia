@@ -230,6 +230,8 @@ impl Sheet {
     }
     pub fn blocked(&self) -> bool { self.notes.iter().any(|n| n.block) }
     pub fn part(&self, o: Owner) -> Option<&Part> { self.parts.iter().find(|p| p.owner == o) }
+    /// Wysokosc kiosku nad kadlubem lekkim [m].
+    pub fn sail(&self) -> f64 { (self.outer * 0.62).clamp(4.5, 7.0) }
     /// Glebokosc pokrywy wyrzutni, gdy os kadluba jest na tej glebokosci.
     pub fn hatch(&self, axis: f64) -> f64 { axis - self.outer / 2.0 - self.hump }
 

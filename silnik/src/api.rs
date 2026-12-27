@@ -42,6 +42,8 @@ pub const STEEL: i16 = 1;
 pub const FRAME: i16 = 2;
 pub const ROCKET: i16 = 3;
 pub const ROCK: i16 = 4;
+/// Lod: rysowany zawsze, takze gdy gra podaje wlasny obraz okretu.
+pub const ICE: i16 = 5;
 
 /// Jedno oczko maski cial: predkosc [cm/s], material (dodatni = cialo stale), numer ciala.
 #[repr(C)]

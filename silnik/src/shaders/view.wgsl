@@ -240,6 +240,18 @@ fn compose_fs(i: FV) -> @location(0) vec4f {
         col = metal(p, sol) * max(0.16 + light * (0.85 + 1.6 * rim) + vec3f(0.36, 0.45, 0.50) * dot(n, moon) * 0.5, vec3f(0.05));
         covered = true;
     }
+    if (sol == 5 && !covered) {
+        // Lod: snieg na wierzchu, nizej niebieski z peknieciami.
+        let f = vec2f(p) * env.unit + look.pan;
+        let snow = textureLoad(solid_tex, clamp(cell - vec2i(0, 1), vec2i(0), vec2i(env.w, env.h) - 1), 0).z != 5;
+        let vein = step(0.80, vnoise(vec2f(f.x * 0.16 + f.y * 0.10, f.y * 0.05)));
+        let v = bands(clamp(vnoise(f * vec2f(0.05, 0.16)) * 0.7 + 0.25, 0.0, 1.0), 5.0, p);
+        var c = mix(vec3f(0.34, 0.60, 0.72), vec3f(0.66, 0.85, 0.91), v);
+        c = mix(c, vec3f(0.85, 0.95, 0.98), vein * 0.6);
+        if (snow) { c = vec3f(0.93, 0.97, 0.99); }
+        col = lin(c) * (0.55 + light * 0.8);
+        covered = true;
+    }
     for (var k = 0u; k < look.nlight; k++) {
         let l = lamps[k];
         let d = abs(i.at.xy - l.at * 2.0);

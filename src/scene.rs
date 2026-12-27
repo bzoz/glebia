@@ -146,6 +146,15 @@ impl Scene {
         let (w, h, c) = (self.size.w as i32, self.size.h as i32, self.size.cell);
         self.solids.fill(Solid::default());
         let wall = WALL.max(2.0 * c as f64);
+        if t.sea.ice > 0.0 {
+            // Lod stoi w miejscu; okret malowany pozniej jest na wierzchu.
+            let shift = [self.gone[0] + self.corner[0] as f64 * c as f64, self.gone[1] + self.corner[1] as f64 * c as f64];
+            for x in 0..w {
+                let Some([a, b]) = t.floe(-((x as f64 + 0.5) * c as f64 + shift[0])) else { continue };
+                let (a, b) = (((a - shift[1]) / c as f64).round() as i32, ((b - shift[1]) / c as f64).round() as i32);
+                for y in a.max(0)..b.max(a + 2).min(h) { self.solids[(y * w + x) as usize] = Solid::new(silnik::ICE, 15, [0.0; 2]) }
+            }
+        }
         let e = self.eye(t);
         // Rogi okretu wyznaczaja prostokat, ktory trzeba przejrzec.
         let (hi, lo) = (q.ro + q.sail_high.max(q.hump).max(q.ro * 0.3) + 1.0, -q.ro * 1.3 - 1.0);
@@ -215,7 +224,7 @@ impl Scene {
         for (i, f) in t.flights.iter().enumerate() {
             let now = [-f.x - self.gone[0], -f.y - self.gone[1]];
             let was = std::mem::replace(&mut self.rockets[i], now);
-            if matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke)) { continue }
+            if matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke | Fate::Ice)) { continue }
             let e = self.missile(f);
             if e.at[1] < -20.0 { continue }
             let v = if was[0].is_nan() || step <= 0.0 { [0.0; 2] } else { [0, 1].map(|k| ((now[k] - was[k]) / step).clamp(-60.0, 60.0) as f32) };
@@ -243,6 +252,13 @@ impl Scene {
                 Event::Ignited(i) => if let Some(f) = t.flights.iter().rev().find(|f| f.tube == i) {
                     let e = self.missile(f);
                     self.world.burst(Burst { at: e.to(0.0, -t.sheet.rocket.length / 2.0), half: [0.6, 0.3], what: Mote::Spark, count: 220, v: [0.0, 25.0], spread: 18.0 });
+                },
+                Event::Ended(i, Fate::Ice) => if let Some(f) = t.flights.iter().rev().find(|f| f.tube == i) { self.world.blast(Blast { at: self.missile(f).to(0.0, t.sheet.rocket.length / 2.0), r: 1.0, bar: 6.0, debris: 160, sparks: 60 }) },
+                // Kiosk rozrzuca kawalki lodu.
+                Event::Cracked => for k in 0..5 {
+                    let at = e.to(q.sail + (k as f64 - 2.0) * q.sail_long * 0.35, q.ro + q.sail_high + 0.8);
+                    self.world.burst(Burst { at, half: [1.6, 0.5], what: Mote::Debris, count: 70, v: [(2.0 - k as f32) * 1.5, -7.0], spread: 4.0 });
+                    self.world.burst(Burst { at, half: [1.6, 0.4], what: Mote::Drop, count: 60, v: [0.0, -8.0], spread: 4.0 });
                 },
                 _ => {}
             }
@@ -387,7 +403,7 @@ impl Scene {
             crushed: t.crushed.map(|i| i as u32),
         };
         let long = t.sheet.rocket.length;
-        let mut shots: Vec<Missile> = t.flights.iter().filter(|f| !matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke))).map(|f| {
+        let mut shots: Vec<Missile> = t.flights.iter().filter(|f| !matches!(f.phase, Phase::Done(Fate::Flew | Fate::Broke | Fate::Ice))).map(|f| {
             let e = self.missile(f);
             (Eye { at: e.to(0.0, -long / 2.0), ..e }, if matches!(f.phase, Phase::Burn { .. }) { 1.0 } else { 0.0 })
         }).filter(|(e, _)| e.at[1] > -30.0).map(|(e, burning)| Missile { pose: pose(e), burning }).collect();

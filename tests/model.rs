@@ -107,7 +107,7 @@ fn salvo(wet: bool, gap: f64, pump: f64) -> (f64, f64) {
         if let DeviceKind::Trim { pump: u, arm, .. } = &mut q.kind { *u = 6.0 / *arm }
     }
     let _ = p.balance();
-    let mut t = Trial::new(&p, Sea { wave: SWELL, bottom: 5000.0 });
+    let mut t = Trial::new(&p, Sea { wave: SWELL, bottom: 5000.0, ice: 0.0 });
     t.submerge(35.0);
     t.orders.speed = 1.5;
     t.v = 1.5;
@@ -146,7 +146,7 @@ fn proba_od_portu_do_strzalu() {
 }
 #[test]
 fn winda_dziala_na_powierzchni() {
-    let mut t = Trial::new(&Project::first(), Sea { wave: Wave { height: 0.4, period: 5.0 }, bottom: 500.0 });
+    let mut t = Trial::new(&Project::first(), Sea { wave: Wave { height: 0.4, period: 5.0 }, bottom: 500.0, ice: 0.0 });
     t.fire(0);
     for _ in 0..16000 { t.step(0.02) }
     println!("{:?} {:?}", t.events, t.flights);
@@ -159,7 +159,7 @@ fn makieta_z_basenu() {
     let hop = |kpa: f64| {
         let mut p = p.clone();
         p.tubes_mut().unwrap().2.pressure = kpa;
-        let mut t = Trial::new(&p, Sea { wave: Wave::CALM, bottom: 100.0 });
+        let mut t = Trial::new(&p, Sea { wave: Wave::CALM, bottom: 100.0, ice: 0.0 });
         (t.dummy, t.fixed) = (true, true);
         t.submerge(15.0 + t.sheet.outer / 2.0 + t.sheet.hump);
         t.fire(0);
@@ -198,7 +198,7 @@ fn zapowiedz_salwy() {
     use glebia::model::salvo::*;
     let mut p = Project::sixteen();
     p.salvo.gap = 15.0;
-    let mut start = Trial::new(&p, Sea { wave: SWELL, bottom: 400.0 });
+    let mut start = Trial::new(&p, Sea { wave: SWELL, bottom: 400.0, ice: 0.0 });
     start.submerge(40.0);
     start.orders.depth = 40.0;
     let mut seen = vec![];

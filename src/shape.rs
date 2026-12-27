@@ -35,7 +35,7 @@ impl Shape {
             half, r: p.boat.hull.diameter / 2.0, ro: s.outer / 2.0, bow: 1.3 * s.outer, stern: 2.2 * s.outer, hump: s.hump, deck,
             sail: p.boat.sail.clamp(-half + long, half - long * 0.3),
             sail_long: long,
-            sail_high: (s.outer * 0.62).clamp(4.5, 7.0),
+            sail_high: s.sail(),
         }
     }
     pub fn nose(&self) -> f64 { self.half + self.bow }

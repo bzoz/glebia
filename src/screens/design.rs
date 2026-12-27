@@ -359,6 +359,10 @@ fn params(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32) -> f32 {
             b.hull.bulkheads = n as u32;
             y -= 6.0 * s;
             if let Some(i) = u.choice([x, y, wide, 30.0 * s], &["Stal A", "Stal B", "Stal C", "Tytan"], b.hull.steel as usize) { b.hull.steel = Steel::ALL[i]; hit = true }
+            y += 37.0 * s;
+            if let Some(i) = u.choice([x, y, wide, 30.0 * s], &["Zwykły kiosk", "Kiosk do lodu"], b.sail_ice as usize) { b.sail_ice = i == 1; hit = true }
+            y += 37.0 * s;
+            if let Some(i) = u.choice([x, y, wide, 30.0 * s], &["Bez automatu", "Automat zawisu"], b.hover as usize) { b.hover = i == 1; hit = true }
         }
         Owner::Sonar => {
             let b = &mut a.project.boat;

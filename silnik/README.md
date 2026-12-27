@@ -44,7 +44,7 @@ pub struct Setup { pub size: Size, pub per_cell: u32 }              // per_cell:
 impl Solid { pub fn new(material: i16, body: i16, v: [f32; 2]) -> Self }
 pub const OPEN: i16 = 0;        // morze i powietrze
 pub const INTERIOR: i16 = -1;   // wnętrze okrętu: też puste, ale rysowane i oświetlane jak wnętrze
-pub const STEEL: i16 = 1; pub const FRAME: i16 = 2; pub const ROCKET: i16 = 3; pub const ROCK: i16 = 4; // > 0 = ciało stałe
+pub const STEEL: i16 = 1; pub const FRAME: i16 = 2; pub const ROCKET: i16 = 3; pub const ROCK: i16 = 4; pub const ICE: i16 = 5; // > 0 = ciało stałe; lód rysuje silnik także obok obrazów od gry
 // body: 0..=15, numer ciała do odczytu sił
 
 pub struct Sea { pub level: f32, pub waves: f32, pub wind: f32, pub night: f32 }

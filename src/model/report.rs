@@ -127,6 +127,7 @@ fn line(t: &Trial, f: &Flight) -> Line {
         Some(Fate::Toppled) => "przewróciła się".into(),
         Some(Fate::Broke) => "pękła w rurze".into(),
         Some(Fate::Sank) => "nie wyszła z wody".into(),
+        Some(Fate::Ice) => "rozbiła się o lód".into(),
     };
     Line { tube: f.tube, fate, text, range }
 }
@@ -202,6 +203,7 @@ fn shot(t: &Trial, f: &Flight) -> Why {
     let spec = t.project.tubes().map(|q| q.2.clone()).unwrap_or(Tube { launch: Launch::Air, wet: false, pressure: 0.0 });
     let ok = |change: &dyn Fn(&mut Trial)| good(&t.again(f, change));
     let deep = m(f.hatch.max(0.0));
+    if f.phase == Phase::Done(Fate::Ice) { return why(Cause::Drowned, None, "Rakieta rozbiła się o lód.", "Najpierw przebij lód kioskiem i wynurz się.") }
     let sank = f.phase == Phase::Done(Fate::Sank);
     if f.phase == Phase::Done(Fate::Broke) {
         let g = t.sheet.slug.push(f.over) / G;
@@ -357,6 +359,19 @@ fn lack(t: &Trial, need: Need) -> Why {
             let good = t.flights.iter().filter(|f| flew(f) && from(f, hatch)).count();
             shallow(hatch).unwrap_or_else(|| if t.flights.is_empty() { none() } else { w(None, format!("Poleciało {good} z {count} rakiet."), "Odpal następne.".into()) })
         }
+        Need::Crack { soft } => {
+            if t.seen(Event::Bent) { return w(Some(Owner::Hull), "Lód zgniótł zwykły kiosk.".into(), "W projekcie kadłuba wybierz kiosk do lodu.".into()) }
+            if soft && t.blew { return w(None, "Lód pękł dopiero po szasowaniu.".into(), "Powiększ zbiornik kompensacyjny.".into()) }
+            if t.seen(Event::Stuck) { return w(None, format!("Wypór pchał lód z siłą {} t, a trzeba {}.", num(t.push.max(0.0), 0), num(t.hard(), 0)), "Szasuj balast albo daj większy zbiornik kompensacyjny.".into()) }
+            w(None, "Okręt nie dotknął jeszcze lodu.".into(), "Wynurz się.".into())
+        }
+        Need::Hole { count, km, within } => {
+            if t.tubes.len() < count { return w(tubes(t), format!("Okręt ma za mało wyrzutni: {} z {count}.", t.tubes.len()), "Dodaj kolumny albo drugi rząd.".into()) }
+            if far < km { return short(km) }
+            if t.flights.is_empty() { return none() }
+            w(None, format!("Z przerębla poleciało {} z {count} rakiet w {} min.", t.flights.iter().filter(|f| flew(f) && f.hatch < 0.0).count(), num(within / 60.0, 0)), "Stój w przeręblu i odpal całą salwę.".into())
+        }
+        Need::Under { depth, .. } => w(None, format!("Okręt nie wrócił pod lód na {}.", m(depth)), "Zanurz się po salwie.".into()),
         Need::Passage { km, within, heard } => {
             let way = passage(t, km, heard);
             let pace = km * 1e3 / within;

@@ -52,7 +52,7 @@ pub struct View {
 impl View {
     pub fn new(p: &Project, order: Option<usize>) -> View {
         let order = order.map(|i| &ALL[i]);
-        let t = order.map_or_else(|| Trial::new(p, Sea { wave: Wave { height: 1.2, period: 7.0 }, bottom: 400.0 }), |o| o.trial(p));
+        let t = order.map_or_else(|| Trial::new(p, Sea { wave: Wave { height: 1.2, period: 7.0 }, bottom: 400.0, ice: 0.0 }), |o| o.trial(p));
         View { run: order.map(Run::new), card: None, told: 0, quiet: 0.0, won: false, warn: (-1.0, None), cast: None, pick: None, alarm: false, asked: 0, cam: [0.0, 14.0], high: 100.0, rate: 1.0, now: 1.0, paused: false, aim_depth: t.orders.depth, next: 0, history: vec![], sampled: -1.0, word: String::new(), spent: 0.0, field: [0.0; 4], at: 0.0, veil: 0.0, chase: None, left: None, t }
     }
     /// Czy trwa cos, co warto ogladac w zwolnionym tempie.
@@ -93,6 +93,8 @@ impl View {
         let t = &self.t;
         let done = self.run.as_ref().is_some_and(|r| r.medals(t).passed);
         let news = t.events[self.told.min(t.events.len())..].iter().any(|e| match e.1 { Event::Crushed(_) => true, Event::Ended(_, f) => !t.dummy && f != Fate::Flew || t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. } | TubeState::Dead)) && !t.dummy, _ => false });
+        // Po salwie zostal jeszcze sam powrot pod lod.
+        let news = news && !(t.crushed.is_none() && self.run.as_ref().is_some_and(|r| !r.done() && r.goals.iter().zip(&r.order.goals).all(|(s, g)| s.done() || matches!(g.need, Need::Under { .. }))));
         // Karta czeka, az zgniecie ostatni przedzial.
         let wait = t.crushed.map_or(1.5, |c| 4.0 + ruin(c.max(t.sheet.rooms.len().saturating_sub(c + 1))) as f32);
         if self.card.is_none() && self.quiet > wait && (news || done && !self.won) {
@@ -118,14 +120,14 @@ impl View {
     /// Czy da sie przewinac: nic nie leci, a jest na co czekac.
     fn dull(&self) -> bool {
         let t = &self.t;
-        t.crushed.is_none() && self.still() && t.depth < 0.95 * t.sheet.crush && (!self.there() || self.cruise())
+        t.crushed.is_none() && !t.stuck && self.still() && t.depth < 0.95 * t.sheet.crush && (!self.there() || self.cruise())
     }
     /// Glebokosc najblizszego niezrobionego celu; `true`, gdy chodzi o pokrywe.
     fn next_depth(&self) -> Option<(f64, bool)> {
         let r = self.run.as_ref()?;
         r.goals.iter().zip(&r.order.goals).filter(|q| !q.0.done()).find_map(|(_, g)| match g.need {
-            Need::Deep(m) | Need::Proof { depth: m, .. } => Some((m, false)),
-            Need::Back(_) | Need::Dry(_) | Need::Lift(_) | Need::Deck { .. } => Some((0.0, false)),
+            Need::Deep(m) | Need::Under { depth: m, .. } | Need::Proof { depth: m, .. } => Some((m, false)),
+            Need::Back(_) | Need::Dry(_) | Need::Lift(_) | Need::Deck { .. } | Need::Crack { .. } | Need::Hole { .. } => Some((0.0, false)),
             // W rejs wyplywa sie juz na glebokosci, z ktorej padnie strzal.
             Need::Voyage { .. } => r.order.goals.iter().find_map(|g| if let Need::Aged { hatch, .. } = g.need { Some((hatch, true)) } else { None }),
             Need::Aged { hatch, .. } | Need::Exit { hatch } | Need::Range { hatch, .. } | Need::Pair { hatch, .. } | Need::Volley { hatch, .. } => Some((hatch, true)),
@@ -150,7 +152,7 @@ impl View {
             self.t.step(0.1);
             self.sample();
             if let Some(r) = &mut self.run { r.update(&self.t) }
-            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom | Event::Trouble(_))) { self.rate = 1.0; break }
+            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom | Event::Trouble(_) | Event::Stuck | Event::Cracked)) { self.rate = 1.0; break }
         }
         self.veil = 1.0;
         self.aim(100.0, 1.0);
@@ -184,6 +186,7 @@ fn story(t: &Trial) -> (String, Col) {
         Fate::Sank => "Rakieta nie doszła do powierzchni. Podejdź płycej albo zwiększ ciśnienie wyrzutu.".to_string(),
         Fate::Splash => format!("Makieta wyskoczyła na {} m i spadła do wody.", num((f.top - t.sheet.rocket.length / 2.0).max(0.0), 1)),
         Fate::Toppled => format!("Rakieta się przewróciła. Przy zapłonie miała {} m/s, a okręt płynął {} w.", num(f.ignition, 0), num(t.v / KNOT, 1)),
+        Fate::Ice => "Rakieta rozbiła się o lód. Najpierw przebij go kioskiem.".to_string(),
         Fate::Broke => "Rakieta pękła w rurze. Zmniejsz ciśnienie wyrzutu.".to_string(),
         Fate::Flew => "Rakieta leci. Na poligonie wyląduje za kilkanaście minut.".to_string(),
     };
@@ -207,6 +210,9 @@ fn story(t: &Trial) -> (String, Col) {
             (match q { Trouble::Breach(_) => format!("Awaria: pękła rura i do przedziału wpada woda. Im głębiej, tym szybciej.{left}"), Trouble::Planes => format!("Awaria: stery zacięły się na zanurzanie. Im szybciej płyniesz, tym mocniej ciągną w dół.{left}") }, RED)
         }
         Event::Fixed(q) => (match q { Trouble::Breach(_) => format!("Załoga załatała przeciek. W przedziale zostało {} t wody, pompa ją usuwa.", num(t.holds.iter().map(|h| h.water).sum(), 0)), Trouble::Planes => "Stery znowu działają.".into() }, GREEN),
+        Event::Stuck if t.stuck => (format!("Kiosk opiera się o lód. Wypór pcha go z siłą {} t, a lód pęknie przy {} t. Okręt musi być lżejszy.", num(t.push.max(0.0), 0), num(t.hard(), 0)), ACCENT),
+        Event::Cracked => ("Lód pękł! Okręt wynurza się w przeręblu.".into(), GREEN),
+        Event::Bent => ("Lód pękł, ale zwykły kiosk się zgniótł. Do lodu trzeba wzmocnionego.".into(), RED),
         Event::Voyage => {
             let (all, dead) = (t.tubes.len(), t.dead());
             let weak = t.project.rocket.stages.iter().map(|s| s.fuel).min_by(|a, b| a.data().life.total_cmp(&b.data().life)).map_or("", Fuel::name);
@@ -314,11 +320,18 @@ fn scene(a: &App, v: &View, u: &mut Ui, f: R) {
     for i in 0..t.tubes.len() { if let Some(z) = t.lift(i) { draw::rocket(u.p, &eye, rocket, t.sheet.tubes[i], z, s, hex(0xEAF1FF), draw::FIELD) } }
     draw::boat(u.p, &eye, &a.project, &a.sheet, &a.shape, (s * k / 9.0).clamp(0.5, 1.0), &Marks { chosen: None, hover: None, labels: false });
     for q in &t.flights {
-        if matches!(q.phase, Phase::Done(Fate::Flew | Fate::Broke)) { continue }
+        if matches!(q.phase, Phase::Done(Fate::Flew | Fate::Broke | Fate::Ice)) { continue }
         // Rakieta we wspolrzednych swiata; dziob okretu jest po lewej.
         let e = Eye { at: [f[0] + (f[2] - 66.0 * s) / 2.0 + mid * k - (q.x - v.cam[0]) as f32 * k, y(-q.y)], k, tilt: -q.tilt as f32 };
         draw::rocket(u.p, &e, &a.project.rocket, 0.0, -a.sheet.rocket.length / 2.0, s, hex(0xEAF1FF), draw::FIELD);
         if matches!(q.phase, Phase::Burn { .. }) { let b = e.to(0.0, -a.sheet.rocket.length / 2.0 - 3.0); u.p.glow(b[0], b[1], 9.0 * k, hex(0xFFB347)); u.p.glow(b[0], b[1], 4.0 * k, hex(0xFFF3D0)) }
+    }
+    if t.sea.ice > 0.0 {
+        let step = 2.0 * s;
+        for i in 0..(f[2] / step) as i32 {
+            let x = i as f32 * step;
+            if let Some([a, b]) = t.floe(v.cam[0] + (((f[2] - 66.0 * s) / 2.0 + mid * k - x) / k) as f64) { u.p.rect(f[0] + x, y(a), step + 0.5, (y(b) - y(a)).max(2.0 * s), 0.0, hex(0xDDF1FA)) }
+        }
     }
     if sea > f[1] && sea < end {
         let pts: Vec<V2> = (0..=80).map(|i| { let x = i as f32 / 80.0 * f[2]; let m = (x / k) as f64 - v.cam[0]; [f[0] + x, sea + ((m / t.sea.wave.length() - t.time / t.sea.wave.period) * std::f64::consts::TAU).sin() as f32 * t.sea.wave.height as f32 / 2.0 * k] }).collect();
