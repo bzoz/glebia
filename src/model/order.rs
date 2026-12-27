@@ -88,7 +88,7 @@ pub struct Order {
 /// 152 i 187, 159 i 238, 186 i 310 (cisza), 260 i 377 (osiem), 238 i 402 (rejs), 405 i 535 (szesnascie, do 19,5 w.),
 /// 410 i 638 (daleko).
 /// O cenie decyduje reaktor: 1 MW to ok. 1,6 mln razem z maszynownia i krotszym kadlubem.
-pub const ALL: [Order; 10] = [
+pub const ALL: [Order; 11] = [
     Order {
         id: "zanurzenie",
         name: "Pierwsze zanurzenie",
@@ -256,6 +256,23 @@ pub const ALL: [Order; 10] = [
         thrifty: 490.0,
         sea: Sea { wave: Wave { height: 3.0, period: 8.0 }, bottom: 500.0, ice: 0.0 },
         after: Some("szesnascie"),
+        basin: None,
+    },
+    Order {
+        id: "olbrzym",
+        name: "Cichy olbrzym",
+        brief: "Największy okręt w grze, z rakietami na pół świata. Ma ich 24, a mimo to nie wolno go usłyszeć nawet z bliska.",
+        goals: [
+            Goal { text: "Zejdź na 280 m, a kadłub nie trzeszczy", need: Need::Proof { depth: 280.0, knots: 0.0 } },
+            Goal { text: "Przepłyń 10 km w 66 min, słychać najwyżej z 160 m", need: Need::Passage { km: 10.0, within: 3960.0, heard: 160.0 } },
+            Goal { text: "Wyślij 24 rakiety na 7500 km w 12 min, z 40 m", need: Need::Volley { count: 24, hatch: 40.0, drift: 5.0, km: 7500.0, within: 720.0 } },
+        ],
+        // Garb nad wyrzutniami dodaje 4 dB: bez niego trzeba szerszego i drozszego kadluba.
+        feat: Goal { text: "Te same 10 km, słychać najwyżej z 125 m", need: Need::Passage { km: 10.0, within: 3960.0, heard: 125.0 } },
+        budget: 1065.0,
+        thrifty: 850.0,
+        sea: Sea { wave: Wave { height: 3.0, period: 8.0 }, bottom: 500.0, ice: 0.0 },
+        after: Some("daleko"),
         basin: None,
     },
 ];
@@ -548,6 +565,23 @@ impl Order {
                 let _ = p.balance();
                 p
             }
+            "olbrzym" => {
+                let mut p = Project::base(
+                    self.name,
+                    Hull { diameter: 10.5, length: 104.0, plate: 0.038, steel: Steel::C, gap: 0.0, bulkheads: 7 },
+                    80.0,
+                    Grade::Quiet,
+                    (2, 12, Tube { launch: Launch::Gas, wet: false, pressure: 1100.0 }),
+                    Rocket { diameter: 1.6, stages: [4.0, 2.0, 0.8].into_iter().map(|length| Stage { fuel: Fuel::Solid3, length, burn: 60.0 }).collect(), payload: 800.0, fuel_at_sea: false },
+                    [250.0, 1.0, 25.0, 120.0],
+                );
+                // Zostaje czas na zacieta pokrywe.
+                p.salvo.gap = 25.0;
+                p.boat.big_sonar = true;
+                p.boat.hover = true;
+                let _ = p.balance();
+                p
+            }
             _ => Project::under(),
         }
     }
@@ -563,7 +597,7 @@ impl Order {
         t
     }
     /// Czy w nastepnych podejsciach zdarzaja sie awarie: od osmiu rakiet w gore.
-    pub fn rough(&self) -> bool { matches!(self.id, "osiem" | "rejs" | "szesnascie" | "daleko") }
+    pub fn rough(&self) -> bool { matches!(self.id, "osiem" | "rejs" | "szesnascie" | "daleko" | "olbrzym") }
     /// Ceny porownuje sie tak, jak widzi je gracz: w calych milionach.
     pub fn affordable(&self, price: f64) -> bool { price.round() <= self.budget }
 }

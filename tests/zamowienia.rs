@@ -387,6 +387,6 @@ fn stary_zapis_wskazuje_te_same_medale() {
     let p = Progress::read(r#"{"version":1,"marks":[{"id":"zanurzenie","medals":{"passed":true}}]}"#);
     assert!(p.open(nr("korek")) && p.open(nr("kiosk")) && !p.open(nr("fala")));
     // Kolejnosc z docs/projekt.md, a kazde `after` istnieje i stoi wczesniej.
-    assert_eq!(ALL.iter().map(|o| o.id).collect::<Vec<_>>(), ["zanurzenie", "kiosk", "korek", "fala", "cisza", "osiem", "rejs", "szesnascie", "lod", "daleko"]);
+    assert_eq!(ALL.iter().map(|o| o.id).collect::<Vec<_>>(), ["zanurzenie", "kiosk", "korek", "fala", "cisza", "osiem", "rejs", "szesnascie", "lod", "daleko", "olbrzym"]);
     for (i, o) in ALL.iter().enumerate() { assert!(o.after.is_none_or(|a| nr(a) < i), "{}", o.id) }
 }

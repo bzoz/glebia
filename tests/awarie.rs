@@ -81,6 +81,10 @@ fn salvo(id: &str, down: f64, hatch: f64, knots: f64, lid: Option<f64>, hold: bo
     go(&mut t, 1200.0);
     (t.orders.depth, t.orders.speed) = (hatch + t.sheet.outer / 2.0 + t.sheet.hump, knots * KNOT);
     go(&mut t, 1500.0);
+    t.orders.speed = 5.05 * KNOT;
+    if id == "olbrzym" { go(&mut t, 5000.0) }
+    t.orders.speed = knots * KNOT;
+    go(&mut t, 200.0);
     t.due = lid.map(|n| (Trouble::Lid(0), n));
     t.salvo();
     if hold {
@@ -95,7 +99,7 @@ fn salvo(id: &str, down: f64, hatch: f64, knots: f64, lid: Option<f64>, hold: bo
 }
 #[test]
 fn zacieta_pokrywa_opoznia_jedna_rakiete() {
-    for (id, down, hatch, v) in [("osiem", 200.0, 25.0, 4.0), ("szesnascie", 210.0, 30.0, 4.0), ("daleko", 300.0, 40.0, 5.0)] {
+    for (id, down, hatch, v) in [("osiem", 200.0, 25.0, 4.0), ("szesnascie", 210.0, 30.0, 4.0), ("daleko", 300.0, 40.0, 5.0), ("olbrzym", 280.0, 40.0, 5.0)] {
         let (t, run) = salvo(id, down, hatch, v, None, false);
         assert!(run.medals(&t).passed, "{id} bez awarii: {run:?}");
         for n in 0..3 { for hold in [false, true] {

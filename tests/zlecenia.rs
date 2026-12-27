@@ -228,3 +228,29 @@ fn cele_sa_tanie() {
         assert!(best < 0.5, "{}: {best} ms", o.id);
     }
 }
+/// Proba glebokosci, cichy odcinek i salwa z 40 m.
+fn giant(p: &Project) -> Try {
+    let mut q = Try::new("olbrzym", p);
+    q.dive(280.0, 5.05);
+    q.go(4800.0, |_| false);
+    q.hatch(40.0, 5.05);
+    q.salvo();
+    q
+}
+#[test]
+fn cichy_olbrzym() {
+    let o = order("olbrzym").starter();
+    assert_eq!(giant(&o).end().0, medals(true, false, false));
+    // Waski kadlub ze stali B i maly reaktor: tanio, ale garb szumi.
+    let p = build("Waski", o.clone(), 9.5, 40.0, 50.0, Grade::Quiet, Grade::Quiet);
+    let mut p = p;
+    p.boat.hull.steel = Steel::B;
+    let p = build("Waski", p, 9.5, 40.0, 50.0, Grade::Quiet, Grade::Quiet);
+    assert_eq!(giant(&p).end().0, medals(true, true, false));
+    // Szeroki kadlub miesci rakiety bez garbu.
+    let p = build("Szeroki", o.clone(), 11.5, 40.0, 50.0, Grade::Quiet, Grade::Quiet);
+    assert_eq!(giant(&p).end().0, medals(true, false, true));
+    // Zwykly reaktor slychac za daleko i raport to mowi.
+    let (m, r) = giant(&build("Zwykly", o, 10.5, 40.0, 80.0, Grade::Standard, Grade::Quiet)).end();
+    assert!(m == NONE && r.cause == Cause::Goal, "{}", r.text());
+}
