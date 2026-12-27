@@ -55,7 +55,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 }
 </script>
 <script type="module">
-import init from './glebia.js';
+// Numer wersji w adresie: bez niego przegladarka moze polaczyc stara strone z nowa gra.
+import init from './glebia.js?v=WERSJA';
 const box = document.getElementById('stan');
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('wheel', e => e.preventDefault(), { passive: false });
@@ -77,7 +78,7 @@ if (navigator.gpu && !location.search.includes('gl')) {
   }
 }
 try {
-  await init();
+  await init({ module_or_path: 'glebia_bg.wasm?v=WERSJA' });
 } catch (e) {
   // winit wychodzi z funkcji glownej wyjatkiem, ktory nie jest bledem.
   if (!String(e).includes('Using exceptions for control flow')) window.blad(e);
