@@ -44,6 +44,8 @@ pub struct View {
     cast: Option<(Salvo, f64, f64, Forecast)>,
     /// Kolejnosc, ktora gracz wlasnie uklada, stukajac rury.
     pick: Option<Vec<usize>>,
+    /// Czy gracz wie juz o trwajacej awarii.
+    alarm: bool,
     /// Wiersz wskaznikow, o ktory gracz pyta.
     pub asked: usize,
 }
@@ -51,7 +53,7 @@ impl View {
     pub fn new(p: &Project, order: Option<usize>) -> View {
         let order = order.map(|i| &ALL[i]);
         let t = order.map_or_else(|| Trial::new(p, Sea { wave: Wave { height: 1.2, period: 7.0 }, bottom: 400.0 }), |o| o.trial(p));
-        View { run: order.map(Run::new), card: None, told: 0, quiet: 0.0, won: false, warn: (-1.0, None), cast: None, pick: None, asked: 0, cam: [0.0, 14.0], high: 100.0, rate: 1.0, now: 1.0, paused: false, aim_depth: t.orders.depth, next: 0, history: vec![], sampled: -1.0, word: String::new(), spent: 0.0, field: [0.0; 4], at: 0.0, veil: 0.0, chase: None, left: None, t }
+        View { run: order.map(Run::new), card: None, told: 0, quiet: 0.0, won: false, warn: (-1.0, None), cast: None, pick: None, alarm: false, asked: 0, cam: [0.0, 14.0], high: 100.0, rate: 1.0, now: 1.0, paused: false, aim_depth: t.orders.depth, next: 0, history: vec![], sampled: -1.0, word: String::new(), spent: 0.0, field: [0.0; 4], at: 0.0, veil: 0.0, chase: None, left: None, t }
     }
     /// Czy trwa cos, co warto ogladac w zwolnionym tempie.
     fn busy(&self) -> bool { self.t.flights.iter().any(|f| matches!(f.phase, Phase::Tube | Phase::Water | Phase::Coast { .. }) || matches!(f.phase, Phase::Burn { t } if t < 1.5)) }
@@ -66,6 +68,8 @@ impl View {
         if live.is_some() && crate::scene::shallow(self.t.depth) { self.now = self.now.min((0.8 * crate::scene::CRUISE / self.t.w.abs().max(0.01)) as f32) }
         self.spent = (dt * self.now) as f64;
         self.t.step(self.spent);
+        // Przy awarii czas zwalnia do zwyklego.
+        if self.t.trouble.is_some() && self.t.events.last().is_some_and(|e| matches!(e.1, Event::Trouble(_)) && self.t.time - e.0 <= self.spent + 0.03) { self.rate = 1.0 }
         self.sample();
         self.judge(dt);
         self.veil = (self.veil - dt * 1.6).max(0.0);
@@ -135,7 +139,7 @@ impl View {
     fn voyage(&self) -> Option<(f64, bool)> {
         let days = self.run.as_ref()?.order.goals.iter().find_map(|g| if let Need::Voyage { days } = g.need { Some(days) } else { None })?;
         let t = &self.t;
-        Some((days, t.days < 4.0 * days && t.crushed.is_none() && !t.surfaced() && self.there() && self.still() && t.depth < CREAK * t.sheet.crush && t.tubes.contains(&TubeState::Ready)))
+        Some((days, t.trouble.is_none() && t.days < 4.0 * days && t.crushed.is_none() && !t.surfaced() && self.there() && self.still() && t.depth < CREAK * t.sheet.crush && t.tubes.contains(&TubeState::Ready)))
     }
     /// Przewija do celu albo do chwili, w ktorej dzieje sie cos waznego.
     fn skip(&mut self) {
@@ -146,7 +150,7 @@ impl View {
             self.t.step(0.1);
             self.sample();
             if let Some(r) = &mut self.run { r.update(&self.t) }
-            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom)) { break }
+            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom | Event::Trouble(_))) { self.rate = 1.0; break }
         }
         self.veil = 1.0;
         self.aim(100.0, 1.0);
@@ -198,6 +202,11 @@ fn story(t: &Trial) -> (String, Col) {
     match e {
         Event::Crushed(_) => ("Kadłub nie wytrzymał ciśnienia. Najdłuższy przedział zgniotło pierwszy, a potem pękają kolejne grodzie.".into(), RED),
         Event::Leak(_) => ("Przeciek! Woda wpada do przedziału. Wynurzaj się.".into(), RED),
+        Event::Trouble(q) => {
+            let left = t.trouble.map_or(String::new(), |q| format!(" Naprawa potrwa jeszcze {} s.", num(q.1, 0)));
+            (match q { Trouble::Breach(_) => format!("Awaria: pękła rura i do przedziału wpada woda. Im głębiej, tym szybciej.{left}"), Trouble::Planes => format!("Awaria: stery zacięły się na zanurzanie. Im szybciej płyniesz, tym mocniej ciągną w dół.{left}") }, RED)
+        }
+        Event::Fixed(q) => (match q { Trouble::Breach(_) => format!("Załoga załatała przeciek. W przedziale zostało {} t wody, pompa ją usuwa.", num(t.holds.iter().map(|h| h.water).sum(), 0)), Trouble::Planes => "Stery znowu działają.".into() }, GREEN),
         Event::Voyage => {
             let (all, dead) = (t.tubes.len(), t.dead());
             let weak = t.project.rocket.stages.iter().map(|s| s.fuel).min_by(|a, b| a.data().life.total_cmp(&b.data().life)).map_or("", Fuel::name);
@@ -234,6 +243,8 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     v.run(if v.card.is_some() { 0.0 } else { dt }, (f[3] / (f[2] - 66.0 * s)) as f64, a.live);
     // W samouczku o wyniku mowi jego karta.
     if a.lesson.is_some() { v.card = None }
+    if v.t.trouble.is_some() && !v.alarm { a.say(match v.t.trouble { Some((Trouble::Planes, _)) => "Awaria! Stery zacięły się na zanurzanie.", _ => "Awaria! Do przedziału wpada woda." }) }
+    v.alarm = v.t.trouble.is_some();
     v.field = f;
     v.at = f[0] + (f[2] - 66.0 * s) / 2.0 + (a.shape.nose() + a.shape.tail()) as f32 / 2.0 * (f[3] / v.high as f32);
     u.p.clip(Some(f));
@@ -273,7 +284,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
         }
     }
     if v.word == "projekt" { v.word.clear(); a.tab = crate::app::Tab::Design }
-    if v.word == "od nowa" { v = View::new(&a.project, a.order); if a.lesson.is_some() { v.t.sea = super::lesson::SEA } }
+    if v.word == "od nowa" { v = a.sail() }
     a.trial = Some(v);
 }
 

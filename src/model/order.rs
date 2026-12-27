@@ -503,6 +503,8 @@ impl Order {
         }
         t
     }
+    /// Czy w nastepnych podejsciach zdarzaja sie awarie: od osmiu rakiet w gore.
+    pub fn rough(&self) -> bool { matches!(self.id, "osiem" | "rejs" | "szesnascie" | "daleko") }
     /// Ceny porownuje sie tak, jak widzi je gracz: w calych milionach.
     pub fn affordable(&self, price: f64) -> bool { price.round() <= self.budget }
 }

@@ -287,6 +287,15 @@ Od zlecenia 6 w **drugim i następnym podejściu po medalu Zaliczone** oraz zaws
 | Pokrywa się nie domyka | Rura zostaje zalana: wyrównaj trym i zmień kolejność |
 | Zacięte stery na zanurzanie | Jest prędkość: cofnij śrubą. Nie ma: przelej trym na rufę |
 
+**W grze są na razie dwie** (`Trial::strike`, `tests/awarie.rs`), od zadania „Osiem w rzędzie”, w każdym podejściu po medalu Zaliczone, na zmianę:
+
+- **Przeciek:** dziura 15 cm, łatanie trwa 4 min. Na 35 m każdy sprawdzony okręt zostaje na głębokości. Na 100 m przy 5 węzłach „Osiem w rzędzie” bez reakcji opada na ok. 260 m, a „Szesnaście” stoi, bo ma mocniejszą pompę i większy zbiornik [W].
+- **Stery zacięte na zanurzanie:** 90 s. Przy 20 węzłach ciągną ok. 65 m w dół, a po zatrzymaniu śruby o połowę mniej [W].
+
+Awaria przychodzi po 30–90 s spokojnego pływania pod wodą, nigdy w czasie strzałów ani głębiej niż na 60% zgniecenia. Szasowanie po 8 s ratuje każdy gotowiec, z dziurą w dowolnym przedziale.
+
+Reaktor wyłączony na 3 min odpada w tej postaci: silnik awaryjny daje ok. 7 węzłów, a bateria 60 t starcza na ponad 4 godziny, więc gracz nie miałby o czym decydować [W].
+
 **Warunek odbioru tej części:** dla każdego zdarzenia istnieją dwa zaliczone projekty, które wymagają innego ruchu, i każdy zaliczony projekt da się uratować. To ma być test, a nie zapewnienie.
 
 ---

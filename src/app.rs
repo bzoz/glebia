@@ -1,6 +1,6 @@
 //! Gra: ekrany i to, co je laczy.
 
-use crate::model::{boat::{Owner, Sheet}, order::{self, Progress}, *};
+use crate::model::{boat::{Owner, Sheet}, order::{self, Progress}, trial::Trouble, *};
 use crate::paint::{alpha, Frame, Paint, Press, Weight::*};
 use crate::screens::{design, lesson, orders, rocket, trial};
 use crate::scene::Scene;
@@ -73,6 +73,8 @@ pub struct App {
     pub order: Option<usize>,
     pub progress: Progress,
     pub earned: bool,
+    /// Ile bylo wyjsc z awaria: z tego numeru losuje sie nastepna.
+    pub tries: u64,
     /// Zamowienie, ktore jest juz zapamietane.
     kept: Option<usize>,
     /// Trwajacy samouczek, ktore sa juz zrobione i czy trzeba to zapisac.
@@ -92,7 +94,7 @@ impl App {
         App {
             paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: Pace::default(), lag: 0.0, flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Orders,
             shape: Shape::of(&project, &sheet), sheet, settled: project.clone(), project, undo: vec![], redo: vec![],
-            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, kept: None, lesson: None, learned: Default::default(), taught: false, toast: None,
+            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, tries: 0, kept: None, lesson: None, learned: Default::default(), taught: false, toast: None,
         }
     }
     pub fn open(&mut self, p: Project) { self.undo.push(self.settled.clone()); self.project = p; self.settled = self.project.clone(); self.refresh(); self.design.chosen = None }
@@ -179,6 +181,7 @@ impl App {
             "zadanie" => { let i: usize = rest.parse().unwrap(); self.open(order::ALL[i].starter()); self.take(Some(i)) }
             "samouczek" => lesson::start(self, rest.parse().unwrap()),
             "krok" => { let n = rest.parse().unwrap(); self.lesson.as_mut().expect("samouczek").step = n }
+            "awaria" => { let v = self.trial.as_mut().expect("proba"); v.t.strike(if rest == "stery" { Trouble::Planes } else { Trouble::Breach(0) }) }
             "schemat" => self.real = false,
             "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
             "ziarno" => self.grain = rest.parse().unwrap(),
@@ -258,13 +261,24 @@ impl App {
             if u.hit(r, n) && !on { self.go(t) }
         }
     }
+    /// Nowe wyjscie w morze. Po medalu Zaliczone w wiekszych zadaniach cos sie psuje.
+    pub fn sail(&mut self) -> trial::View {
+        let mut v = trial::View::new(&self.project, self.order);
+        if self.lesson.is_some() { v.t.sea = lesson::SEA; return v }
+        if self.order.is_some_and(|i| order::ALL[i].rough() && self.progress.medals(i).passed) {
+            self.tries += 1;
+            v.t.plot(self.tries);
+            self.say("To zadanie masz już zaliczone, więc w tej próbie coś się zepsuje.");
+        }
+        v
+    }
     pub fn go(&mut self, t: Tab) {
         if t == Tab::Trial {
             if self.sheet.blocked() {
                 let why = self.sheet.notes.iter().find(|n| n.block).unwrap().text.clone();
                 return self.say(why);
             }
-            if self.trial.as_ref().is_none_or(|v| v.t.project != self.project) { let mut v = trial::View::new(&self.project, self.order); if self.lesson.is_some() { v.t.sea = lesson::SEA } self.trial = Some(v) }
+            if self.trial.as_ref().is_none_or(|v| v.t.project != self.project) { self.trial = Some(self.sail()) }
         }
         self.tab = t;
     }

@@ -8,6 +8,11 @@ pub const CREAK: f64 = 0.7;
 pub const LEAK: f64 = 0.9;
 /// Tyle sekund po ostatnim strzale liczy sie jeszcze przechyl i glebokosc salwy. Dluzsza przerwa zaczyna nowa salwe.
 pub const SETTLE: f64 = 60.0;
+/// Ile sekund zaloga lata przeciek z niespodzianki, a ile odblokowuje stery.
+pub const PATCH: f64 = 240.0;
+pub const FREE: f64 = 90.0;
+/// Srednica dziury [m].
+const BREACH: f64 = 0.15;
 /// Co ile metrow drogi zapisuje sie slad.
 pub const LEG: f64 = 100.0;
 
@@ -113,7 +118,11 @@ impl Swing {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Open(usize), Fired(usize), Broached(usize), Ignited(usize), Ended(usize, Fate), Voyage }
+pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Open(usize), Fired(usize), Broached(usize), Ignited(usize), Ended(usize, Fate), Voyage, Trouble(Trouble), Fixed(Trouble) }
+
+/// Niespodzianka: awaria, ktora nie wynika z projektu, ale od projektu zalezy, co wtedy zrobic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble { Breach(usize), Planes }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Hold { pub water: f64, pub hole: f64 }
@@ -170,6 +179,10 @@ pub struct Trial {
     pub swing: Swing,
     /// Dni rejsu. Zegar proby ich nie liczy.
     pub days: f64,
+    /// Trwajaca awaria i ile sekund do naprawy.
+    pub trouble: Option<(Trouble, f64)>,
+    /// Awaria, ktora dopiero przyjdzie, i po ilu sekundach spokojnego plywania pod woda.
+    pub due: Option<(Trouble, f64)>,
 }
 
 impl Trial {
@@ -215,6 +228,8 @@ impl Trial {
             trail: vec![],
             swing: Swing::default(),
             days: 0.0,
+            trouble: None,
+            due: None,
             project: project.clone(),
             sheet,
         };
@@ -275,6 +290,32 @@ impl Trial {
         for &i in order.iter().take(n - self.project.rocket.ready(n as u32, self.days) as usize) { if self.tubes[i] == TubeState::Ready { self.tubes[i] = TubeState::Dead } }
         self.say(Event::Voyage);
     }
+    /// Zaczyna awarie. Naprawia sie sama, jezeli okret tyle wytrzyma.
+    pub fn strike(&mut self, q: Trouble) {
+        if self.trouble.is_some() || self.crushed.is_some() { return }
+        if let Trouble::Breach(i) = q { if let Some(h) = self.holds.get_mut(i) { h.hole = h.hole.max(BREACH) } }
+        self.trouble = Some((q, match q { Trouble::Breach(_) => PATCH, Trouble::Planes => FREE }));
+        self.say(Event::Trouble(q));
+    }
+    /// Losuje awarie z numeru podejscia: to samo podejscie daje zawsze to samo.
+    pub fn plot(&mut self, seed: u64) {
+        let k = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+        let q = if seed % 2 == 0 { Trouble::Breach((k % self.holds.len().max(1) as u64) as usize) } else { Trouble::Planes };
+        self.due = Some((q, 30.0 + (k / 7 % 60) as f64));
+    }
+    fn mend(&mut self) {
+        // Nie w czasie strzalow, nie przy powierzchni i nie tam, gdzie kadlub juz prawie trzeszczy.
+        let calm = self.hatch() > 10.0 && self.depth < 0.6 * self.sheet.crush && self.queue.is_empty() && !self.tubes.iter().any(|q| matches!(q, TubeState::Busy { .. })) && self.flights.iter().all(|f| matches!(f.phase, Phase::Done(_)));
+        if let Some((q, left)) = &mut self.due { if calm { *left -= DT; if *left <= 0.0 { let q = *q; self.due = None; self.strike(q) } } }
+        let Some((q, left)) = &mut self.trouble else { return };
+        *left -= DT;
+        if *left > 0.0 { return }
+        let q = *q;
+        self.trouble = None;
+        // Dziura od cisnienia zostaje: na nia pomaga tylko mniejsza glebokosc.
+        if let Trouble::Breach(i) = q { if !self.seen(Event::Leak(i)) && self.crushed.is_none() { self.holds[i].hole = 0.0 } }
+        self.say(Event::Fixed(q));
+    }
     /// Ile rakiet zepsulo sie w rejsie.
     pub fn dead(&self) -> usize { self.tubes.iter().filter(|q| **q == TubeState::Dead).count() }
     /// Dlaczego odpalenie teraz moze sie nie udac.
@@ -317,6 +358,7 @@ impl Trial {
     fn tick(&mut self) {
         self.time += DT;
         if self.crushed.is_none() { self.aimed = self.aimed.max(self.orders.depth) }
+        self.mend();
         self.tanks();
         if self.fixed { self.v = self.orders.speed } else { self.motion() }
         self.hull();
@@ -394,7 +436,7 @@ impl Trial {
         let (load, moment) = self.load();
         // Stery.
         let most = 0.5 * RHO * 30.0 * 0.6 * self.v * self.v;
-        let planes = if self.orders.blow { 0.0 } else { (-(0.02 * z + 0.6 * w) * m * 0.05 * G).clamp(-most, most) };
+        let planes = if matches!(self.trouble, Some((Trouble::Planes, _))) { 0.5 * most } else if self.orders.blow { 0.0 } else { (-(0.02 * z + 0.6 * w) * m * 0.05 * G).clamp(-most, most) };
         // Zbiornik kompensacyjny.
         let tank = s.comp;
         // Na rozkaz wynurzenia pompuje za burte wszystko, wiec okret idzie w gore takze bez predkosci.

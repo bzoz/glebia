@@ -161,6 +161,13 @@ fn crushed(t: &Trial, l: &Lost) -> Why {
         return why(Cause::Crushed, Some(Owner::Hull), format!("Kadłub zgniotło na {}, bo poszycie {mm} mm więcej nie wytrzyma.", m(l.depth)),
             format!("Nie schodź poniżej {} albo na {} daj {} mm.", m(down(t.sheet.test, 1.0)), m(t.aimed), plate(t, t.aimed, t.sheet.crush / t.sheet.test)));
     }
+    // Awaria zaczela to, czego gracz nie zatrzymal.
+    if let Some(q) = t.events.iter().rev().find_map(|e| if let Event::Trouble(q) = e.1 { Some(q) } else { None }) {
+        return match q {
+            Trouble::Breach(_) => why(Cause::Sunk, device(t, |k| matches!(k, DeviceKind::Compensation { .. })), format!("Przeciek obciążył okręt i ściągnął go na {}, gdzie zgniotło kadłub.", m(l.depth)), "Im płycej, tym wolniej wpada woda. Wynurzaj się od razu albo daj większy zbiornik i mocniejszą pompę."),
+            Trouble::Planes => why(Cause::Sunk, None, format!("Zacięte stery ściągnęły okręt na {}, gdzie zgniotło kadłub.", m(l.depth)), "Stery działają tym mocniej, im szybciej płynie okręt. Zwolnij albo szasuj balast."),
+        };
+    }
     let heavy = num(l.heavy.max(0.0), 0);
     let text = format!("Okręt był za ciężki o {heavy} t i opadł na {}, gdzie zgniotło kadłub.", m(l.depth));
     if t.sheet.mass - t.sheet.lift > t.sheet.comp.water { return why(Cause::Sunk, lead(t), text, "Zdejmij coś ciężkiego i zrównoważ okręt ołowiem.") }

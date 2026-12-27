@@ -33,6 +33,7 @@ pub struct Forecast {
 
 pub fn forecast(now: &Trial) -> Forecast {
     let mut t = now.clone();
+    t.due = None;
     t.events.clear();
     t.flights.clear();
     t.salvo();
