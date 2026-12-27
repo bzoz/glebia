@@ -88,7 +88,7 @@ pub struct Order {
 /// 152 i 187, 159 i 238, 186 i 310 (cisza), 260 i 377 (osiem), 238 i 402 (rejs), 405 i 535 (szesnascie, do 19,5 w.),
 /// 410 i 638 (daleko).
 /// O cenie decyduje reaktor: 1 MW to ok. 1,6 mln razem z maszynownia i krotszym kadlubem.
-pub const ALL: [Order; 11] = [
+pub const ALL: [Order; 12] = [
     Order {
         id: "zanurzenie",
         name: "Pierwsze zanurzenie",
@@ -103,7 +103,7 @@ pub const ALL: [Order; 11] = [
         budget: 200.0,
         thrifty: 165.0,
         // Kolysze o 0,6 stopnia, winda wytrzymuje 1,5.
-        sea: Sea { wave: Wave { height: 0.8, period: 6.0 }, bottom: 400.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 0.8, period: 6.0 }, bottom: 400.0, ice: 0.0, strip: WIDE },
         after: None,
         basin: None,
     },
@@ -120,7 +120,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Wszystkie trzy starty w 13 min", need: Need::Deck { count: 3, km: 600.0, payload: 1000.0, within: 780.0 } },
         budget: 265.0,
         thrifty: 205.0,
-        sea: Sea { wave: Wave { height: 3.0, period: 10.0 }, bottom: 400.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 3.0, period: 10.0 }, bottom: 400.0, ice: 0.0, strip: WIDE },
         after: Some("zanurzenie"),
         basin: None,
     },
@@ -137,7 +137,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Trzy skoki z rzędu, każdy od 10 do 12 m", need: Need::Even { count: 3, hatch: 15.0, low: 10.0, high: 12.0 } },
         budget: 205.0,
         thrifty: 165.0,
-        sea: Sea { wave: Wave::CALM, bottom: 100.0, ice: 0.0 },
+        sea: Sea { wave: Wave::CALM, bottom: 100.0, ice: 0.0, strip: WIDE },
         after: Some("zanurzenie"),
         basin: Some(15.0),
     },
@@ -154,7 +154,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Oba strzały z pokrywą na 45 m", need: Need::Pair { hatch: 45.0, within: 300.0 } },
         budget: 255.0,
         thrifty: 190.0,
-        sea: Sea { wave: Wave { height: 2.5, period: 8.0 }, bottom: 400.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 2.5, period: 8.0 }, bottom: 400.0, ice: 0.0, strip: WIDE },
         after: Some("korek"),
         basin: None,
     },
@@ -170,7 +170,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Ta sama droga po cichu w 60 min", need: Need::Passage { km: 20.0, within: 3600.0, heard: 600.0 } },
         budget: 335.0,
         thrifty: 230.0,
-        sea: Sea { wave: Wave { height: 1.5, period: 7.0 }, bottom: 400.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 1.5, period: 7.0 }, bottom: 400.0, ice: 0.0, strip: WIDE },
         after: Some("fala"),
         basin: None,
     },
@@ -187,7 +187,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Cała salwa w 40 s, pochylenie do 0,5°", need: Need::Steady { count: 8, pitch: 0.5, drift: 5.0, within: 40.0 } },
         budget: 405.0,
         thrifty: 300.0,
-        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 400.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 400.0, ice: 0.0, strip: WIDE },
         after: Some("cisza"),
         basin: None,
     },
@@ -204,7 +204,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Po 180 dniach rejsu wyślij 8 rakiet", need: Need::Aged { count: 8, days: 180.0, hatch: 25.0, km: 2500.0 } },
         budget: 430.0,
         thrifty: 295.0,
-        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 400.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 400.0, ice: 0.0, strip: WIDE },
         after: Some("osiem"),
         basin: None,
     },
@@ -220,7 +220,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Przepłyń 20 km w 75 min, słychać najwyżej z 600 m", need: Need::Passage { km: 20.0, within: 4500.0, heard: 600.0 } },
         budget: 575.0,
         thrifty: 450.0,
-        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 500.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 500.0, ice: 0.0, strip: WIDE },
         after: Some("osiem"),
         basin: None,
     },
@@ -237,7 +237,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Przebij lód samymi pompami, bez szasowania", need: Need::Crack { soft: true } },
         budget: 350.0,
         thrifty: 225.0,
-        sea: Sea { wave: Wave::CALM, bottom: 400.0, ice: 1.0 },
+        sea: Sea { wave: Wave::CALM, bottom: 400.0, ice: 1.0, strip: WIDE },
         after: Some("szesnascie"),
         basin: None,
     },
@@ -254,7 +254,7 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Cała salwa w 3 min, pochylenie do 0,3°", need: Need::Steady { count: 16, pitch: 0.3, drift: 5.0, within: 180.0 } },
         budget: 690.0,
         thrifty: 490.0,
-        sea: Sea { wave: Wave { height: 3.0, period: 8.0 }, bottom: 500.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 3.0, period: 8.0 }, bottom: 500.0, ice: 0.0, strip: WIDE },
         after: Some("szesnascie"),
         basin: None,
     },
@@ -271,8 +271,25 @@ pub const ALL: [Order; 11] = [
         feat: Goal { text: "Te same 10 km, słychać najwyżej z 125 m", need: Need::Passage { km: 10.0, within: 3960.0, heard: 125.0 } },
         budget: 1065.0,
         thrifty: 850.0,
-        sea: Sea { wave: Wave { height: 3.0, period: 8.0 }, bottom: 500.0, ice: 0.0 },
+        sea: Sea { wave: Wave { height: 3.0, period: 8.0 }, bottom: 500.0, ice: 0.0, strip: WIDE },
         after: Some("daleko"),
+        basin: None,
+    },
+    Order {
+        id: "mistrz",
+        name: "Rejs mistrzowski",
+        brief: "Jeden rejs i wszystko, co już umiesz: cicha droga, pas lodu między 30. a 34. km i salwa przy fali 5 m. Po drodze zepsują się dwie rzeczy.",
+        goals: [
+            Goal { text: "Przepłyń 20 km w 75 min, słychać najwyżej z 500 m", need: Need::Passage { km: 20.0, within: 4500.0, heard: 500.0 } },
+            Goal { text: "Przebij kioskiem 1 m lodu", need: Need::Crack { soft: false } },
+            Goal { text: "Wyślij 16 rakiet na 7000 km w 10 min, z 40 m", need: Need::Volley { count: 16, hatch: 40.0, drift: 5.0, km: 7000.0, within: 600.0 } },
+        ],
+        // Wymaga cichego napedu i kadluba bez garbu.
+        feat: Goal { text: "Te same 20 km, słychać najwyżej z 330 m", need: Need::Passage { km: 20.0, within: 4500.0, heard: 330.0 } },
+        budget: 825.0,
+        thrifty: 650.0,
+        sea: Sea { wave: Wave { height: 5.0, period: 9.0 }, bottom: 600.0, ice: 1.0, strip: [30e3, 34e3] },
+        after: Some("olbrzym"),
         basin: None,
     },
 ];
@@ -434,6 +451,7 @@ impl Need {
                 if t.seen(Event::Bent) { return doing(0.0, "kiosk się zgniótł".into()) }
                 if soft && t.blew { return doing(0.0, "balast był szasowany".into()) }
                 if t.gap.is_some() { return State::Done }
+                if t.sea.strip[0] > t.x { return doing(0.0, format!("do lodu {} km", num((t.sea.strip[0] - t.x) / 1e3, 1))) }
                 if t.stuck { doing(0.5 + 0.5 * t.push / t.hard(), format!("wypór pcha z siłą {} t, trzeba {}", num(t.push.max(0.0), 0), num(t.hard(), 0))) } else { State::Todo }
             }
             Need::Hole { count, km, within } => {
@@ -582,6 +600,21 @@ impl Order {
                 let _ = p.balance();
                 p
             }
+            "mistrz" => {
+                let mut p = Project::base(
+                    self.name,
+                    Hull { diameter: 10.5, length: 84.0, plate: 0.035, steel: Steel::C, gap: 0.0, bulkheads: 6 },
+                    90.0,
+                    Grade::Standard,
+                    (2, 8, Tube { launch: Launch::Gas, wet: false, pressure: 1100.0 }),
+                    Rocket { diameter: 1.6, stages: [4.0, 1.5, 0.8].into_iter().map(|length| Stage { fuel: Fuel::Solid3, length, burn: 60.0 }).collect(), payload: 800.0, fuel_at_sea: false },
+                    [220.0, 1.0, 20.0, 100.0],
+                );
+                for s in &mut p.boat.sections { if let SectionKind::Engine { kind } = &mut s.kind { *kind = Grade::Quiet } }
+                (p.boat.big_sonar, p.boat.hover, p.boat.sail_ice) = (true, true, true);
+                let _ = p.balance();
+                p
+            }
             _ => Project::under(),
         }
     }
@@ -589,7 +622,7 @@ impl Order {
     pub fn trial(&self, p: &Project) -> Trial {
         let mut t = Trial::new(p, self.sea);
         // Pod lod wplywa sie z otwartego morza, wiec proba zaczyna sie juz pod nim.
-        if self.sea.ice > 0.0 { t.submerge(40.0) }
+        if self.sea.ice > 0.0 && self.sea.strip == WIDE { t.submerge(40.0) }
         if let Some(h) = self.basin {
             (t.dummy, t.fixed) = (true, true);
             t.submerge(h + t.sheet.outer / 2.0 + t.sheet.hump);
@@ -597,7 +630,9 @@ impl Order {
         t
     }
     /// Czy w nastepnych podejsciach zdarzaja sie awarie: od osmiu rakiet w gore.
-    pub fn rough(&self) -> bool { matches!(self.id, "osiem" | "rejs" | "szesnascie" | "daleko" | "olbrzym") }
+    pub fn rough(&self) -> bool { matches!(self.id, "osiem" | "rejs" | "szesnascie" | "daleko" | "olbrzym" | "mistrz") }
+    /// Ile awarii czeka w tym podejsciu.
+    pub fn surprises(&self, passed: bool) -> usize { if self.id == "mistrz" { 2 } else { (self.rough() && passed) as usize } }
     /// Ceny porownuje sie tak, jak widzi je gracz: w calych milionach.
     pub fn affordable(&self, price: f64) -> bool { price.round() <= self.budget }
 }

@@ -43,7 +43,7 @@ pub struct Lesson {
 }
 
 /// Spokojne morze, na ktorym winda zawsze dziala.
-pub const SEA: Sea = Sea { wave: Wave { height: 0.8, period: 6.0 }, bottom: 400.0, ice: 0.0 };
+pub const SEA: Sea = Sea { wave: Wave { height: 0.8, period: 6.0 }, bottom: 400.0, ice: 0.0, strip: WIDE };
 
 fn trial(a: &App, f: impl Fn(&Trial) -> bool) -> bool { a.trial.as_ref().is_some_and(|v| f(&v.t)) }
 fn tell(a: &App, f: impl Fn(&Trial) -> String) -> String { a.trial.as_ref().map_or(String::new(), |v| f(&v.t)) }

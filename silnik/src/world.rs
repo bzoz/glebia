@@ -163,6 +163,8 @@ pub struct World {
     mask: Vec<Solid>,
     pub(crate) sea: Sea,
     shifted: [i32; 2],
+    /// Ile oczek przesunelo sie okno od poczatku: fala stoi wzgledem wody, nie okna.
+    way: f64,
     moved: bool,
     /// Cialo z maski ma predkosc, wiec czastki jada razem z nim.
     going: bool,
@@ -342,6 +344,7 @@ impl World {
             mask: vec![Solid::default(); n as usize],
             sea: Sea::default(),
             shifted: [0, 0],
+            way: 0.0,
             moved: true,
             going: false,
             due: 0.0,
@@ -546,11 +549,16 @@ impl World {
         for (i, (long, a)) in shape.iter().enumerate() {
             let long = long * (sea.waves / 1.2).clamp(0.45, 1.6).sqrt();
             let k = std::f32::consts::TAU / long;
-            self.env.waves[i] = [a / norm * sea.waves / 4.0 / c, k * c, (G * k).sqrt(), i as f32 * 2.4];
+            self.env.waves[i] = [a / norm * sea.waves * sea.swell / 4.0 / c, k * c, (G * k).sqrt(), 0.0];
         }
+        self.phase();
         self.env.level = sea.level / c;
         self.env.wind = sea.wind;
         self.env.night = sea.night;
+    }
+
+    fn phase(&mut self) {
+        for (i, w) in self.env.waves.iter_mut().enumerate() { w[3] = i as f32 * 2.4 + (w[1] as f64 * self.way).rem_euclid(std::f64::consts::TAU) as f32 }
     }
 
     pub fn set_solids(&mut self, solids: &[Solid]) {
@@ -654,6 +662,9 @@ impl World {
         // Wieksze oczko znosi dluzszy krok: przy 0,5 m wystarcza jeden na 1/30 s.
         let tick = (self.env.unit / 60.0).clamp(1.0 / 60.0, 1.0 / 30.0);
         let n = ((dt / tick - 0.05).ceil() as u32).clamp(1, 4);
+        // Bez tego fala wymuszana w ruchu ma inna predkosc niz prawdziwa i rozbujalaby morze.
+        self.way += self.shifted[0] as f64;
+        self.phase();
         self.sidestep();
         for k in 0..n {
             self.substep(dt / n as f32, k == 0, k + 1 == n);

@@ -254,3 +254,44 @@ fn cichy_olbrzym() {
     let (m, r) = giant(&build("Zwykly", o, 10.5, 40.0, 80.0, Grade::Standard, Grade::Quiet)).end();
     assert!(m == NONE && r.cause == Cause::Goal, "{}", r.text());
 }
+/// Cala trasa: cichy odcinek, lod, salwa za lodem. `seed` losuje dwie awarie; gracz tylko zwalnia przy zacietych sterach.
+fn master(p: &Project, v: f64, seed: Option<u64>) -> Try {
+    let mut q = Try::new("mistrz", p);
+    if let Some(s) = seed { q.t.plot_two(s) }
+    q.dive(100.0, v);
+    while q.t.x < 32e3 && q.t.crushed.is_none() && q.t.time < 20000.0 {
+        q.t.orders.speed = if matches!(q.t.trouble, Some((Trouble::Planes, _))) { 3.0 } else { v } * KNOT;
+        q.go(1.0, |_| false);
+    }
+    (q.t.orders.speed, q.t.orders.depth) = (0.0, 0.0);
+    q.go(1500.0, |t| t.gap.is_some());
+    q.dive(60.0, 0.0);
+    q.t.orders.speed = v * KNOT;
+    q.go(1500.0, |t| t.x > 34.6e3);
+    q.hatch(40.0, 5.0);
+    q.salvo();
+    q.go(200.0, |_| false);
+    q
+}
+#[test]
+fn rejs_mistrzowski() {
+    let o = order("mistrz").starter();
+    let q = master(&o, 8.8, None);
+    assert_eq!(q.end().0, medals(true, false, false));
+    assert!(q.t.seen(Event::Roof) && q.t.seen(Event::Cracked) && q.t.seen(Event::Clear));
+    // Szesc rejsow, za kazdym razem dwie rozne awarie, a okret i tak daje rade.
+    let mut pairs = vec![];
+    for seed in 1..=6 {
+        let q = master(&o, 8.8, Some(seed));
+        let hit: Vec<_> = q.t.events.iter().filter_map(|e| if let Event::Trouble(w) = e.1 { Some(std::mem::discriminant(&w)) } else { None }).collect();
+        println!("{seed}: {:?}", q.t.events.iter().filter(|e| matches!(e.1, Event::Trouble(_))).collect::<Vec<_>>());
+        assert_eq!(q.end().0, medals(true, false, false), "{seed}");
+        assert!(hit.len() == 2 && hit[0] != hit[1], "{seed}");
+        if !pairs.contains(&hit) { pairs.push(hit) }
+    }
+    assert!(pairs.len() >= 3);
+    let quiet = |name: &str, d: f64, mm: f64, heat: f64, reactor: Grade| { let mut p = o.clone(); p.boat.hull.steel = Steel::B; build(name, p, d, mm, heat, reactor, Grade::Quiet) };
+    // Szeroki okret bez garbu nie szumi.
+    assert_eq!(master(&quiet("Szeroki", 11.5, 40.0, 60.0, Grade::Standard), 8.8, Some(1)).end().0, medals(true, false, true));
+    assert_eq!(master(&quiet("Tani", 11.0, 30.0, 50.0, Grade::Light), 8.8, Some(2)).end().0, medals(true, true, false));
+}

@@ -52,7 +52,7 @@ pub struct View {
 impl View {
     pub fn new(p: &Project, order: Option<usize>) -> View {
         let order = order.map(|i| &ALL[i]);
-        let t = order.map_or_else(|| Trial::new(p, Sea { wave: Wave { height: 1.2, period: 7.0 }, bottom: 400.0, ice: 0.0 }), |o| o.trial(p));
+        let t = order.map_or_else(|| Trial::new(p, Sea { wave: Wave { height: 1.2, period: 7.0 }, bottom: 400.0, ice: 0.0, strip: WIDE }), |o| o.trial(p));
         View { run: order.map(Run::new), card: None, told: 0, quiet: 0.0, won: false, warn: (-1.0, None), cast: None, pick: None, alarm: false, asked: 0, cam: [0.0, 14.0], high: 100.0, rate: 1.0, now: 1.0, paused: false, aim_depth: t.orders.depth, next: 0, history: vec![], sampled: -1.0, word: String::new(), spent: 0.0, field: [0.0; 4], at: 0.0, veil: 0.0, chase: None, left: None, t }
     }
     /// Czy trwa cos, co warto ogladac w zwolnionym tempie.
@@ -135,7 +135,7 @@ impl View {
         })
     }
     /// Ile jest niezrobionych celow, ktore wymagaja dlugiego rejsu, i czy okret wlasnie plynie.
-    fn legs(&self) -> usize { self.run.as_ref().map_or(0, |r| r.goals.iter().chain([&r.feat]).zip(r.order.goals.iter().chain([&r.order.feat])).filter(|(s, g)| !s.done() && matches!(g.need, Need::Passage { .. })).count()) }
+    fn legs(&self) -> usize { self.run.as_ref().map_or(0, |r| r.goals.iter().chain([&r.feat]).zip(r.order.goals.iter().chain([&r.order.feat])).filter(|(s, g)| !s.done() && matches!(g.need, Need::Passage { .. })).count()) + (self.t.sea.strip != WIDE && self.t.x < self.t.sea.strip[1]) as usize }
     fn cruise(&self) -> bool { self.there() && !self.t.surfaced() && self.t.v > 0.8 * self.t.orders.speed && self.t.v > KNOT && self.legs() > 0 }
     /// Ile dni trwa rejs w tym zadaniu i czy mozna teraz w niego wyplynac.
     fn voyage(&self) -> Option<(f64, bool)> {
@@ -152,7 +152,7 @@ impl View {
             self.t.step(0.1);
             self.sample();
             if let Some(r) = &mut self.run { r.update(&self.t) }
-            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom | Event::Trouble(_) | Event::Stuck | Event::Cracked)) { self.rate = 1.0; break }
+            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom | Event::Trouble(_) | Event::Stuck | Event::Cracked | Event::Roof | Event::Clear | Event::Edge)) { self.rate = 1.0; break }
         }
         self.veil = 1.0;
         self.aim(100.0, 1.0);
@@ -212,6 +212,9 @@ fn story(t: &Trial) -> (String, Col) {
         }
         Event::Fixed(q) => (match q { Trouble::Breach(_) => format!("Załoga załatała przeciek. W przedziale zostało {} t wody, pompa ją usuwa.", num(t.holds.iter().map(|h| h.water).sum(), 0)), Trouble::Planes => "Stery znowu działają.".into(), Trouble::Lid(i) => format!("Pokrywa wyrzutni {} już się otwiera.", i + 1) }, GREEN),
         Event::Stuck if t.stuck => (format!("Kiosk opiera się o lód. Wypór pcha go z siłą {} t, a lód pęknie przy {} t. Okręt musi być lżejszy.", num(t.push.max(0.0), 0), num(t.hard(), 0)), ACCENT),
+        Event::Roof => (format!("Nad okrętem jest lód, jeszcze przez {} km. Nie da się tu wynurzyć bez przebicia go kioskiem.", num((t.sea.strip[1] - t.x) / 1e3, 1)), ACCENT),
+        Event::Edge => ("Krawędź lodu zatrzymała okręt. Zanurz się i płyń pod nim.".into(), ACCENT),
+        Event::Clear => ("Okręt wypłynął spod lodu na otwarte morze.".into(), GREEN),
         Event::Cracked => ("Lód pękł! Okręt wynurza się w przeręblu.".into(), GREEN),
         Event::Bent => ("Lód pękł, ale zwykły kiosk się zgniótł. Do lodu trzeba wzmocnionego.".into(), RED),
         Event::Voyage => {
@@ -336,7 +339,8 @@ fn scene(a: &App, v: &View, u: &mut Ui, f: R) {
         }
     }
     if sea > f[1] && sea < end {
-        let pts: Vec<V2> = (0..=80).map(|i| { let x = i as f32 / 80.0 * f[2]; let m = (x / k) as f64 - v.cam[0]; [f[0] + x, sea + ((m / t.sea.wave.length() - t.time / t.sea.wave.period) * std::f64::consts::TAU).sin() as f32 * t.sea.wave.height as f32 / 2.0 * k] }).collect();
+        let high = t.swell().height as f32;
+        let pts: Vec<V2> = (0..=80).map(|i| { let x = i as f32 / 80.0 * f[2]; let m = (x / k) as f64 - v.cam[0]; [f[0] + x, sea + ((m / t.sea.wave.length() - t.time / t.sea.wave.period) * std::f64::consts::TAU).sin() as f32 * high / 2.0 * k] }).collect();
         u.p.path(&pts, 2.0 * s, hex(0x9BE3F0));
     }
 }

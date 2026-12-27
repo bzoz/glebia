@@ -237,7 +237,7 @@ fn shot(t: &Trial, f: &Flight) -> Why {
         if ok(&level) {
             let most = edge(0.0, f.angle, |a| ok(&|t| t.pitch = a - t.sway()));
             // Fala buja nawet dobrze wywazonym okretem.
-            let sway = t.sea.wave.tilt(t.sheet.length, (f.hatch + t.sheet.hump).max(0.0)).abs();
+            let sway = t.swell().tilt(t.sheet.length, (f.hatch + t.sheet.hump).max(0.0)).abs();
             let hint = format!("Rakieta wytrzyma ok. {}°. ", num(down(most.abs().to_degrees(), 0.1), 1)) + if sway > most.abs() { "Tak buja fala: wydłuż okręt albo poczekaj na spokojną chwilę." } else { "Zrównoważ okręt i poczekaj, aż wyrówna trym." };
             return why(Cause::Tilt, if sway > most.abs() { Some(Owner::Hull) } else { lead(t) }, format!("Rakieta przewróciła się, bo okręt był przechylony o {}°.", num(f.angle.abs().to_degrees(), 1)), hint);
         }

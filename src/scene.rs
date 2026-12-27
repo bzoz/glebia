@@ -123,7 +123,7 @@ impl Scene {
         self.chased = fly.is_some();
         let by = [want[0] - self.corner[0], want[1] - self.corner[1]];
         self.corner = want;
-        self.world.set_sea(silnik::Sea { level: (-want[1] as f64 * c - self.gone[1]) as f32, waves: t.sea.wave.height as f32, wind: 4.0, night: 0.6 });
+        self.world.set_sea(silnik::Sea { level: (-want[1] as f64 * c - self.gone[1]) as f32, waves: t.sea.wave.height as f32, swell: (t.swell().height / t.sea.wave.height.max(0.01)) as f32, wind: 4.0, night: 0.6 });
 
         let v = match self.last { Some((p, _)) if !fresh && step > 0.0 => [0, 1].map(|i| ((at[i] - p[i]) / step).clamp(-12.0, 12.0) as f32), _ => [0.0; 2] };
         let turn = match self.last { Some((_, a)) if !fresh && step > 0.0 => ((t.angle() - a) / step).clamp(-0.5, 0.5) as f32, _ => 0.0 };
@@ -152,7 +152,7 @@ impl Scene {
             for x in 0..w {
                 let Some([a, b]) = t.floe(-((x as f64 + 0.5) * c as f64 + shift[0])) else { continue };
                 let (a, b) = (((a - shift[1]) / c as f64).round() as i32, ((b - shift[1]) / c as f64).round() as i32);
-                for y in a.max(0)..b.max(a + 2).min(h) { self.solids[(y * w + x) as usize] = Solid::new(silnik::ICE, 15, [0.0; 2]) }
+                for y in a.max(0)..b.max(a + 2).min(h) { self.solids[(y * w + x) as usize] = Solid::ice() }
             }
         }
         let e = self.eye(t);

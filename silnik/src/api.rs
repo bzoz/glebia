@@ -42,8 +42,8 @@ pub const STEEL: i16 = 1;
 pub const FRAME: i16 = 2;
 pub const ROCKET: i16 = 3;
 pub const ROCK: i16 = 4;
-/// Lod: rysowany zawsze, takze gdy gra podaje wlasny obraz okretu.
-pub const ICE: i16 = 5;
+/// Znak lodu w `vy` pustego oczka, patrz `Solid::ice`.
+pub const ICE: i16 = i16::MAX;
 
 /// Jedno oczko maski cial: predkosc [cm/s], material (dodatni = cialo stale), numer ciala.
 #[repr(C)]
@@ -59,6 +59,8 @@ impl Solid {
         let c = |x: f32| (x * 100.0).clamp(-32000.0, 32000.0) as i16;
         Solid { vx: c(v[0]), vy: c(v[1]), material, body }
     }
+    /// Lod: tylko rysowany. Jako cialo stale plynacy obok lod spychalby przed soba gore wody.
+    pub fn ice() -> Self { Solid { vx: 0, vy: ICE, material: OPEN, body: 0 } }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,13 +69,15 @@ pub struct Sea {
     pub level: f32,
     /// Wysokosc fali znacznej [m].
     pub waves: f32,
+    /// Ile z tej fali zostalo, od 0 do 1. Zmieniac plynnie wolno tylko to: `waves` zmienia tez dlugosc fali i jej faze.
+    pub swell: f32,
     pub wind: f32,
     /// 0 dzien, 1 noc.
     pub night: f32,
 }
 impl Default for Sea {
     fn default() -> Self {
-        Sea { level: 45.0, waves: 0.8, wind: 4.0, night: 0.7 }
+        Sea { level: 45.0, waves: 0.8, swell: 1.0, wind: 4.0, night: 0.7 }
     }
 }
 

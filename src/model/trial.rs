@@ -24,9 +24,13 @@ pub struct Sea {
     pub bottom: f64,
     /// Grubosc lodu [m]; zero to otwarte morze.
     pub ice: f64,
+    /// Od ktorego do ktorego metra drogi lezy lod.
+    pub strip: [f64; 2],
 }
+/// Lod na calej drodze.
+pub const WIDE: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
 impl Default for Sea {
-    fn default() -> Self { Sea { wave: Wave { height: 1.5, period: 7.0 }, bottom: 600.0, ice: 0.0 } }
+    fn default() -> Self { Sea { wave: Wave { height: 1.5, period: 7.0 }, bottom: 600.0, ice: 0.0, strip: WIDE } }
 }
 
 /// Czego chce gracz.
@@ -129,7 +133,11 @@ impl Swing {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Open(usize), Fired(usize), Broached(usize), Ignited(usize), Ended(usize, Fate), Voyage, Trouble(Trouble), Fixed(Trouble),
     /// Kiosk oparl sie o lod, lod pekl, a slaby kiosk sie przy tym zgniotl.
-    Stuck, Cracked, Bent }
+    Stuck, Cracked, Bent,
+    /// Srodek okretu wplynal pod pas lodu albo spod niego wyplynal.
+    Roof, Clear,
+    /// Okret na powierzchni doplynal do krawedzi lodu.
+    Edge }
 
 /// Niespodzianka: awaria, ktora nie wynika z projektu, ale od projektu zalezy, co wtedy zrobic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +214,9 @@ pub struct Trial {
     pub push: f64,
     /// Czy szasowano, zanim lod pekl.
     pub blew: bool,
+    pub roof: bool,
+    /// Nastepna awaria: zostanie wylosowana, gdy zaloga upora sie z ta.
+    pub more: Option<u64>,
 }
 
 impl Trial {
@@ -257,6 +268,8 @@ impl Trial {
             stuck: false,
             push: 0.0,
             blew: false,
+            roof: false,
+            more: None,
             project: project.clone(),
             sheet,
         };
@@ -280,7 +293,7 @@ impl Trial {
     pub fn hatch(&self) -> f64 { self.sheet.hatch(self.depth) }
     /// Kolysanie od fali [rad].
     pub fn sway(&self) -> f64 {
-        self.sea.wave.tilt(self.sheet.length, (self.depth - self.sheet.outer / 2.0).max(0.0)) * (std::f64::consts::TAU * self.time / self.sea.wave.period).sin()
+        self.swell().tilt(self.sheet.length, (self.depth - self.sheet.outer / 2.0).max(0.0)) * (std::f64::consts::TAU * self.time / self.sea.wave.period).sin()
     }
     /// Pelny kat na ekranie.
     pub fn angle(&self) -> f64 { self.pitch + self.sway() }
@@ -320,13 +333,22 @@ impl Trial {
     /// Sila potrzebna do przebicia lodu [t].
     pub fn hard(&self) -> f64 { 100.0 * self.sea.ice.powi(2) }
     /// Czy w tym miejscu drogi nad woda nie ma lodu.
-    pub fn open(&self, x: f64) -> bool { self.sea.ice <= 0.0 || self.gap.is_some_and(|g| (g[0]..=g[1]).contains(&x)) }
+    pub fn open(&self, x: f64) -> bool { self.sea.ice <= 0.0 || !(self.sea.strip[0]..=self.sea.strip[1]).contains(&x) || self.gap.is_some_and(|g| (g[0]..=g[1]).contains(&x)) }
+    /// Fala w tym miejscu: przy lodzie gasnie.
+    pub fn swell(&self) -> Wave {
+        let (w, [a, b]) = (self.sea.wave, self.sea.strip);
+        if self.sea.ice <= 0.0 { return w }
+        let off = (a - self.x).max(self.x - b).max(0.0) - self.sheet.length / 2.0;
+        Wave { height: w.height * (off / 300.0).clamp(0.0, 1.0), ..w }
+    }
     /// Od rufy do dziobu, liczac od srodka czesci walcowej.
     fn ends(&self) -> [f64; 2] { let half = (self.sheet.length - 3.5 * self.sheet.outer) / 2.0; [-half - 2.2 * self.sheet.outer, half + 1.3 * self.sheet.outer] }
     /// Lod w tym miejscu drogi, do rysowania: gorna i dolna krawedz [m pod lustrem]. W przereblu plywaja kawalki kry.
     pub fn floe(&self, x: f64) -> Option<[f64; 2]> {
         let h = self.sea.ice;
         if h <= 0.0 { return None }
+        // Obok pasa lodu plywa troche kry.
+        if x < self.sea.strip[0] - 60.0 || x > self.sea.strip[1] + 60.0 { return None }
         let rough = 0.12 * (x * 0.31).sin() + 0.10 * (x * 0.83 + 1.0).sin();
         if self.open(x) {
             let e = self.ends();
@@ -343,6 +365,10 @@ impl Trial {
         self.push = push;
         let was = std::mem::take(&mut self.stuck);
         if self.sea.ice <= 0.0 { return }
+        if self.sea.strip != WIDE && self.roof != (self.sea.strip[0]..=self.sea.strip[1]).contains(&self.x) {
+            self.roof = !self.roof;
+            self.say(if self.roof { Event::Roof } else { Event::Clear });
+        }
         let (ends, half) = (self.ends(), self.sheet.outer / 2.0);
         // W przereblu okret nie ma dokad plynac: krawedz lodu go zatrzymuje.
         if let Some(g) = self.gap.filter(|g| self.depth - half - self.sheet.sail() < self.sea.ice && (g[0] - self.x - ends[0]).abs() < 20.0) {
@@ -355,6 +381,12 @@ impl Trial {
         }
         let roof = 0.9 * self.sea.ice + half + self.sheet.sail();
         if self.depth > roof + if was { 0.05 } else { 0.0 } { return }
+        // Za plytko, zeby wejsc pod krawedz: okret sie na niej zatrzymuje.
+        if self.depth < roof - 0.5 {
+            if self.v > 0.5 { self.say(Event::Edge) }
+            (self.x, self.v) = (self.x - self.v * DT, 0.0);
+            return;
+        }
         if push >= self.hard() {
             self.gap = Some([self.x + ends[0] - 5.0, self.x + ends[1] + 5.0]);
             self.say(Event::Cracked);
@@ -382,6 +414,11 @@ impl Trial {
         };
         self.due = Some((q, 30.0 + (k / 7 % 60) as f64));
     }
+    /// Dwie rozne awarie: w drodze przeciek albo stery, a potem najczesciej pokrywa.
+    pub fn plot_two(&mut self, seed: u64) {
+        self.plot(seed * 3 + 1 + seed % 2);
+        self.more = Some(if seed % 3 == 0 { seed * 3 + 2 - seed % 2 } else { seed * 3 });
+    }
     fn mend(&mut self) {
         // Nie w czasie strzalow, nie przy powierzchni i nie tam, gdzie kadlub juz prawie trzeszczy.
         let calm = self.hatch() > 10.0 && self.depth < 0.6 * self.sheet.crush && self.queue.is_empty() && !self.tubes.iter().any(|q| matches!(q, TubeState::Busy { .. })) && self.flights.iter().all(|f| matches!(f.phase, Phase::Done(_)));
@@ -394,6 +431,7 @@ impl Trial {
         // Dziura od cisnienia zostaje: na nia pomaga tylko mniejsza glebokosc.
         if let Trouble::Breach(i) = q { if !self.seen(Event::Leak(i)) && self.crushed.is_none() { self.holds[i].hole = 0.0 } }
         self.say(Event::Fixed(q));
+        if let Some(seed) = self.more.take() { self.plot(seed); if let Some((q, left)) = &mut self.due { if !matches!(q, Trouble::Lid(_)) { *left += 900.0 } } }
     }
     /// Ile rakiet zepsulo sie w rejsie.
     pub fn dead(&self) -> usize { self.tubes.iter().filter(|q| **q == TubeState::Dead).count() }
@@ -408,7 +446,7 @@ impl Trial {
         if t.launch == Launch::Air && self.need(t.pressure) > self.air { return Some("Za mało powietrza w butlach. Naładujesz je na powierzchni".into()) }
         if !self.open(self.x) { return Some("Nad wyrzutniami jest lód".into()) }
         if self.hatch() < 0.0 { return None }
-        let s = eject(&self.sheet.slug, self.hatch(), t.pressure, self.v, &self.sea.wave);
+        let s = eject(&self.sheet.slug, self.hatch(), t.pressure, self.v, &self.swell());
         if s.g > 10.0 { return Some("Rakieta pęknie w rurze".into()) }
         if !s.out { return Some("Rakieta nie wyjdzie z wody".into()) }
         if self.dummy { return None }
@@ -732,7 +770,7 @@ impl Trial {
                 }
                 Phase::Water => {
                     let mut q = Ride { depth: -f.y, v: f.vy, tilt: f.tilt, spin: f.spin };
-                    q.step(&s, self.v, &self.sea.wave, dt);
+                    q.step(&s, self.v, &self.swell(), dt);
                     (f.y, f.vy, f.tilt, f.spin) = (-q.depth, q.v, q.tilt, q.spin);
                     f.vx -= f.vx * 0.8 * dt;
                     f.x += (f.vx - f.vy * f.tilt.sin()) * dt;

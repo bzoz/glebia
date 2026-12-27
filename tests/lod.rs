@@ -97,3 +97,21 @@ fn tani_okret_tez_przebija() {
     q.rest();
     assert_eq!(q.run.medals(&q.t), Medals { passed: true, thrifty: true, feat: false }, "{}", q.t.sheet.price);
 }
+/// Pas lodu: z powierzchni nie da sie pod niego wplynac, pod woda tak, a fala przy nim gasnie.
+#[test]
+fn krawedz_lodu_zatrzymuje_na_powierzchni() {
+    let o = ALL.iter().find(|o| o.id == "mistrz").unwrap();
+    let sail = |depth: f64| {
+        let mut t = o.trial(&o.starter());
+        t.x = o.sea.strip[0] - 700.0;
+        assert_eq!(t.swell().height, 5.0);
+        t.submerge(depth);
+        t.orders.speed = 5.0;
+        for _ in 0..400 { t.step(1.0) }
+        t
+    };
+    let t = sail(0.0);
+    assert!(t.x < o.sea.strip[0] && t.x > o.sea.strip[0] - 100.0 && t.v < 0.1 && t.surfaced() && !t.seen(Event::Roof) && t.events.iter().filter(|e| e.1 == Event::Edge).count() == 1, "{} {}", t.x, t.v);
+    let t = sail(60.0);
+    assert!(t.x > o.sea.strip[0] + 500.0 && t.seen(Event::Roof) && t.gap.is_none() && t.swell().height == 0.0);
+}

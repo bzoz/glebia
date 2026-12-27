@@ -66,7 +66,7 @@ fn main() {
         waves = w;
     }
     let wind = opt("--wiatr").and_then(|s| s.parse().ok()).unwrap_or(4.0);
-    world.set_sea(Sea { level: s.level, waves, wind, night });
+    world.set_sea(Sea { level: s.level, waves, swell: 1.0, wind, night });
     let mut solids = raster(size, s.boat.as_ref(), s.rocket.as_ref(), s.rock);
     world.set_solids(&solids);
     let mut fill = sea(size, &solids, s.level);

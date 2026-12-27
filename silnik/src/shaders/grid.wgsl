@@ -353,7 +353,8 @@ fn slide(@builtin(global_invocation_id) id: vec3u) {
     if (!inside(c)) { return; }
     let o = clamp(c + vec2i(env.scroll), vec2i(0), vec2i(env.w, env.h) - 1);
     let gone = c + vec2i(env.scroll) - o;
-    uv[at(c)] = guv[at(o)];
+    // Swieze powietrze z boku stoi. Kopia sasiada powielalaby kazdy podmuch przy brzegu, az rozkolysalby morze.
+    uv[at(c)] = select(guv[at(o)], vec2f(0.0), gone.x != 0);
     // Pod dnem i nad gora dawnego okna cisnienie rosnie z glebokoscia.
     var p = q[at(o)];
     if (gone.y != 0 && f32(c.y) > env.level) { p += f32(gone.y) * env.g * env.dt / env.qscale; }

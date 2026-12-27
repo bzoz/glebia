@@ -265,10 +265,12 @@ impl App {
     pub fn sail(&mut self) -> trial::View {
         let mut v = trial::View::new(&self.project, self.order);
         if self.lesson.is_some() { v.t.sea = lesson::SEA; return v }
-        if self.order.is_some_and(|i| order::ALL[i].rough() && self.progress.medals(i).passed) {
-            self.tries += 1;
-            v.t.plot(self.tries);
-            self.say("To zadanie masz już zaliczone, więc w tej próbie coś się zepsuje.");
+        let n = self.order.map_or(0, |i| order::ALL[i].surprises(self.progress.medals(i).passed));
+        if n > 0 { self.tries += 1 }
+        match n {
+            0 => {}
+            1 => { v.t.plot(self.tries); self.say("To zadanie masz już zaliczone, więc w tej próbie coś się zepsuje.") }
+            _ => { v.t.plot_two(self.tries); self.say("W tym rejsie zepsują się dwie rzeczy. Nie wiadomo kiedy.") }
         }
         v
     }

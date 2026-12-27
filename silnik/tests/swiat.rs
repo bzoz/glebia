@@ -15,7 +15,7 @@ fn make(size: Size, level: f32, waves: f32) -> World {
 fn make_with(setup: Setup, level: f32, waves: f32) -> World {
     let (d, q) = gpu();
     let mut w = World::with(&d, &q, setup);
-    w.set_sea(Sea { level, waves, wind: 4.0, night: 1.0 });
+    w.set_sea(Sea { level, waves, swell: 1.0, wind: 4.0, night: 1.0 });
     w
 }
 
@@ -96,7 +96,7 @@ fn gleboka_woda_nie_pieni_sie() {
             // Od polowy okno zjezdza o oczko co 10 krokow.
             if i > 300 && i % 10 == 0 {
                 deep -= s.cell;
-                w.set_sea(Sea { level: deep, waves: 1.0, wind: 4.0, night: 1.0 });
+                w.set_sea(Sea { level: deep, waves: 1.0, swell: 1.0, wind: 4.0, night: 1.0 });
                 w.shift([0, 1]);
             }
             w.step(DT);

@@ -164,7 +164,7 @@ fn main() {
                 // To samo w swiecie: woda, swiatlo i poswiata z silnika.
                 let m = size.cell / 2.0;
                 let eye = Eye { at: [center[0] * m, center[1] * m], k: 1.0, tilt };
-                world.set_sea(Sea { level: 48.0, waves: 1.0, wind: 4.0, night: 0.35 });
+                world.set_sea(Sea { level: 48.0, waves: 1.0, swell: 1.0, wind: 4.0, night: 0.35 });
                 world.set_solids(&mask(&q, &sheet, &eye, size, lid == 1.0, crushed));
                 world.reset(None);
                 let lights: Vec<Light> = artist.lamps().iter().take(60).map(|l| Light { at: [l.at[0] * m, l.at[1] * m], r: 0.2, color: l.color }).collect();

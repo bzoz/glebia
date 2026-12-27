@@ -49,7 +49,7 @@ impl Run {
     fn new(name: &str, setup: Setup, depth: f32, share: f32) -> Run {
         let (d, q) = gpu();
         let mut world = World::with(&d, &q, setup);
-        world.set_sea(Sea { level: LEVEL, waves: 0.3, wind: 0.0, night: 0.5 });
+        world.set_sea(Sea { level: LEVEL, waves: 0.3, swell: 1.0, wind: 0.0, night: 0.5 });
         world.set_flow_around(0, share);
         let at = [120.0, LEVEL + depth];
         world.set_solids(&hull(setup.size, at, [0.0; 2], 0.0, 0.0));
@@ -195,5 +195,19 @@ fn zalany_kadlub_nie_gubi_wody() {
         let end = within(&r);
         println!("oczko {}: w kadlubie {start} -> {end} czastek", s.cell);
         assert!((end as f32 - start as f32).abs() < start as f32 * 0.02);
+    }
+}
+/// Dlugi rejs przy pelnej jakosci. Podmuch powielany na brzegu okna rozkolysywal tu morze po ok. 18 s.
+#[test]
+fn dlugi_rejs_nie_kolysze_morza() {
+    for (waves, most) in [(0.0f32, 1.0f32), (3.0, 4.0)] {
+        let mut r = Run::new("rejs", Setup::HIGH, 25.0, 0.2);
+        r.world.set_sea(Sea { level: LEVEL, waves, swell: 1.0, wind: 4.0, night: 0.5 });
+        for i in 0..60 * 26 {
+            r.go([-7.0, 0.0], 0.0);
+            if i % 60 == 59 { r.world.sync() }
+        }
+        let l = r.look(26.0);
+        assert!(l.top < most && l.low > -most, "fala {waves}: lustro {}..{}", l.low, l.top);
     }
 }

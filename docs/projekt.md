@@ -599,9 +599,9 @@ Trzeci projekt z tabeli zdobywa medal Oszczędny, a Popis („przez cieśninę z
 | 9 | **Pod lodem** | Przebij 1 m lodu, wystrzel 4 rakiety na 2500 km w 6 min, wróć pod lód na 50 m | 324 → 350 | wzmocniony kiosk, lód | Siła wyporu |
 | 10 | **Daleki kwadrat** | 16 rakiet po 4500 km z 40 m w 10 min, głębokość ±5 m, próba 300 m | 638 → 690 | stal C, Stałe II | Zapas prędkości, udział masy |
 | 11 | **Cichy olbrzym** | 24 rakiety po 7500 km z 40 m w 12 min, 10 km w 66 min słyszalne najwyżej z 160 m, próba 280 m | 987 → 1065 | reaktor cichy, Stałe III, trzy człony | Skala |
-| 12 | **Rejs mistrzowski** | Własny okręt, 16+ rakiet po 7000 km. Cała trasa: głębokość, cieśnina, lód, salwa w fali 5 m, dwie niespodzianki | bez limitu, punkty za cenę | tytan | Egzamin i tablica rekordów |
+| 12 | **Rejs mistrzowski** | Jedna trasa: 20 km w 75 min słyszalne najwyżej z 500 m, lód 1 m między 30. a 34. km, 16 rakiet po 7000 km z 40 m w 10 min przy fali 5 m, zawsze dwie awarie | 767 → 825 | — | Egzamin i tablica rekordów |
 
-Wzorce 1–8, 10 i 11 mieszczą się i ważą tyle, ile trzeba. Samą salwę symulowałem tylko w nr 6 i 8. W nr 6 pompa 0,3 t/s gubi 6,9 m głębokości, a 0,5 t/s tylko 3,0 m, przy suchych rurach i odstępie 45 s [W]. Nr 9 jest w grze [W]: osobny, mniejszy okręt z 4 rakietami w suchych rurach. Jego zbiornik kompensacyjny (54 t) nie wystarcza na 100 t potrzebne do złamania lodu, więc trzeba szasować; zbiornik 200 m³ przebija lód samymi pompami (Popis). Zwykły kiosk łamie lód, ale się gniecie i cel przepada. Próba zaczyna się 40 m pod lodem, a przerębel zostaje w miejscu przebicia. Zlecenia 12 nikt jeszcze nie policzył.
+Wzorce 1–8, 10 i 11 mieszczą się i ważą tyle, ile trzeba. Samą salwę symulowałem tylko w nr 6 i 8. W nr 6 pompa 0,3 t/s gubi 6,9 m głębokości, a 0,5 t/s tylko 3,0 m, przy suchych rurach i odstępie 45 s [W]. Nr 9 jest w grze [W]: osobny, mniejszy okręt z 4 rakietami w suchych rurach. Jego zbiornik kompensacyjny (54 t) nie wystarcza na 100 t potrzebne do złamania lodu, więc trzeba szasować; zbiornik 200 m³ przebija lód samymi pompami (Popis). Zwykły kiosk łamie lód, ale się gniecie i cel przepada. Próba zaczyna się 40 m pod lodem, a przerębel zostaje w miejscu przebicia. Nr 12 jest w grze [W]: `tests/zlecenia.rs` przepływa całą trasę sześć razy z różnymi parami awarii i gotowiec zalicza każdy rejs. Popis (330 m) wymaga kadłuba 11,5 m bez garbu za 661 mln, najtańszy sprawdzony okręt kosztuje 594 mln.
 
 Nr 11 jest w grze po nr 10 [W], bez tratwy: 160 m wymaga cichego reaktora i cichej maszynowni razem. Popis (125 m) wymaga kadłuba 11,5 m bez garbu za 909 mln, a Oszczędny wąskiego kadłuba 9,5 m ze stali B za 830 mln, więc to dwa różne okręty.
 
@@ -837,7 +837,7 @@ Projekt modułów: `model/boat.rs`, `model/rocket.rs`, `model/shot.rs` (wyrzut),
 - **Różnice cen** między dobrymi projektami bywają małe (1–10%). Próg medalu Oszczędny trzeba ustawić po przebiegach, a nie z tabeli.
 - **Małe okręty z lekką maszyną** są w modelu trochę za ciężkie w porównaniu z prawdziwymi.
 - **Zalana wyrzutnia** może okazać się po prostu lepsza od suchej. Jeśli tak, wydłużyć zalewanie albo ograniczyć czas, przez jaki rakieta może stać w wodzie.
-- Zlecenia 9 i 12, niespodzianki i tempo szasowania nie były symulowane.
+- Tempo szasowania nie było symulowane osobno.
 - Zasięg podanych rakiet zgadza się tylko do ok. 30%.
 
 Źródła danych publicznych: angielska Wikipedia, artykuły George Washington-class, Hotel-class, Yankee-class, Ohio-class, Typhoon-class submarine, German Type VII submarine, S8G reactor, UGM-27 Polaris, UGM-133 Trident II, R-13, R-21, R-27, R-29, R-39; FAS (667A) i russianships.info (projekt 658).
