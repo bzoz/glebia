@@ -207,9 +207,10 @@ fn story(t: &Trial) -> (String, Col) {
         Event::Leak(_) => ("Przeciek! Woda wpada do przedziału. Wynurzaj się.".into(), RED),
         Event::Trouble(q) => {
             let left = t.trouble.map_or(String::new(), |q| format!(" Naprawa potrwa jeszcze {} s.", num(q.1, 0)));
-            (match q { Trouble::Breach(_) => format!("Awaria: pękła rura i do przedziału wpada woda. Im głębiej, tym szybciej.{left}"), Trouble::Planes => format!("Awaria: stery zacięły się na zanurzanie. Im szybciej płyniesz, tym mocniej ciągną w dół.{left}") }, RED)
+            (match q { Trouble::Breach(_) => format!("Awaria: pękła rura i do przedziału wpada woda. Im głębiej, tym szybciej.{left}"), Trouble::Planes => format!("Awaria: stery zacięły się na zanurzanie. Im szybciej płyniesz, tym mocniej ciągną w dół.{left}"),
+                Trouble::Lid(i) => format!("Awaria: pokrywa wyrzutni {} się zacięła. Jej rakieta poleci dopiero po naprawie, a reszta salwy leci dalej. Dwa strzały blisko siebie mocniej ruszą okręt z głębokości.{left}", i + 1) }, RED)
         }
-        Event::Fixed(q) => (match q { Trouble::Breach(_) => format!("Załoga załatała przeciek. W przedziale zostało {} t wody, pompa ją usuwa.", num(t.holds.iter().map(|h| h.water).sum(), 0)), Trouble::Planes => "Stery znowu działają.".into() }, GREEN),
+        Event::Fixed(q) => (match q { Trouble::Breach(_) => format!("Załoga załatała przeciek. W przedziale zostało {} t wody, pompa ją usuwa.", num(t.holds.iter().map(|h| h.water).sum(), 0)), Trouble::Planes => "Stery znowu działają.".into(), Trouble::Lid(i) => format!("Pokrywa wyrzutni {} już się otwiera.", i + 1) }, GREEN),
         Event::Stuck if t.stuck => (format!("Kiosk opiera się o lód. Wypór pcha go z siłą {} t, a lód pęknie przy {} t. Okręt musi być lżejszy.", num(t.push.max(0.0), 0), num(t.hard(), 0)), ACCENT),
         Event::Cracked => ("Lód pękł! Okręt wynurza się w przeręblu.".into(), GREEN),
         Event::Bent => ("Lód pękł, ale zwykły kiosk się zgniótł. Do lodu trzeba wzmocnionego.".into(), RED),
@@ -249,7 +250,8 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     v.run(if v.card.is_some() { 0.0 } else { dt }, (f[3] / (f[2] - 66.0 * s)) as f64, a.live);
     // W samouczku o wyniku mowi jego karta.
     if a.lesson.is_some() { v.card = None }
-    if v.t.trouble.is_some() && !v.alarm { a.say(match v.t.trouble { Some((Trouble::Planes, _)) => "Awaria! Stery zacięły się na zanurzanie.", _ => "Awaria! Do przedziału wpada woda." }) }
+    if v.t.trouble.is_some() && !v.alarm { a.say(match v.t.trouble { Some((Trouble::Planes, _)) => "Awaria! Stery zacięły się na zanurzanie.",
+        Some((Trouble::Lid(_), _)) => "Awaria! Pokrywa wyrzutni się zacięła.", _ => "Awaria! Do przedziału wpada woda." }) }
     v.alarm = v.t.trouble.is_some();
     v.field = f;
     v.at = f[0] + (f[2] - 66.0 * s) / 2.0 + (a.shape.nose() + a.shape.tail()) as f32 / 2.0 * (f[3] / v.high as f32);
@@ -452,7 +454,7 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
         u.p.rect(r[0], r[1], cw, ch, 5.0 * s, if u.over(r) { u.l.edge } else { u.l.deep });
         u.p.frame(r[0], r[1], cw, ch, 5.0 * s, 1.5 * s, if on { ACCENT } else { u.l.edge });
         u.text(r[0] + 6.0 * s * small, r[1] + 13.0 * s, &v.pick.as_ref().map_or((i + 1).to_string(), |p| p.iter().position(|q| *q == i).map_or(String::new(), |k| (k + 1).to_string())), if n > 8 { 10.0 } else { 12.5 }, Bold, u.l.text);
-        let c = match v.t.tubes[i] { TubeState::Ready if v.t.queue.contains(&i) => ACCENT, TubeState::Ready => u.l.text, TubeState::Busy { .. } => ACCENT, TubeState::Dead => RED, TubeState::Empty { .. } => u.l.edge };
+        let c = match v.t.tubes[i] { _ if matches!(v.t.trouble, Some((Trouble::Lid(q), _)) if q == i) => RED, TubeState::Ready if v.t.queue.contains(&i) => ACCENT, TubeState::Ready => u.l.text, TubeState::Busy { .. } => ACCENT, TubeState::Dead => RED, TubeState::Empty { .. } => u.l.edge };
         let (cx, by) = (r[0] + cw * if n > 8 { 0.5 } else { 0.64 }, r[1] + ch - 7.0 * s);
         if let TubeState::Empty { water } = v.t.tubes[i] {
             u.p.frame(cx - 5.0 * s, by - 24.0 * s, 10.0 * s, 24.0 * s, 2.0 * s, 1.2 * s, c);

@@ -11,6 +11,8 @@ pub const SETTLE: f64 = 60.0;
 /// Ile sekund zaloga lata przeciek z niespodzianki, a ile odblokowuje stery.
 pub const PATCH: f64 = 240.0;
 pub const FREE: f64 = 90.0;
+/// Ile sekund trwa odblokowanie pokrywy.
+pub const PRY: f64 = 60.0;
 /// Srednica dziury [m].
 const BREACH: f64 = 0.15;
 /// Co ile metrow drogi zapisuje sie slad.
@@ -131,7 +133,12 @@ pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Op
 
 /// Niespodzianka: awaria, ktora nie wynika z projektu, ale od projektu zalezy, co wtedy zrobic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trouble { Breach(usize), Planes }
+pub enum Trouble {
+    Breach(usize),
+    Planes,
+    /// Pokrywa tej wyrzutni nie chce sie otworzyc: rakieta czeka na naprawe, reszta salwy leci dalej.
+    Lid(usize),
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Hold { pub water: f64, pub hole: f64 }
@@ -361,19 +368,24 @@ impl Trial {
     pub fn strike(&mut self, q: Trouble) {
         if self.trouble.is_some() || self.crushed.is_some() { return }
         if let Trouble::Breach(i) = q { if let Some(h) = self.holds.get_mut(i) { h.hole = h.hole.max(BREACH) } }
-        self.trouble = Some((q, match q { Trouble::Breach(_) => PATCH, Trouble::Planes => FREE }));
+        self.trouble = Some((q, match q { Trouble::Breach(_) => PATCH, Trouble::Planes => FREE, Trouble::Lid(_) => PRY }));
         self.say(Event::Trouble(q));
     }
     /// Losuje awarie z numeru podejscia: to samo podejscie daje zawsze to samo.
     pub fn plot(&mut self, seed: u64) {
         let k = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
-        let q = if seed % 2 == 0 { Trouble::Breach((k % self.holds.len().max(1) as u64) as usize) } else { Trouble::Planes };
+        let q = match seed % 3 {
+            // Pokrywa zacina sie przy pierwszym, drugim albo trzecim otwarciu; numer rury okaze sie wtedy.
+            0 => { self.due = Some((Trouble::Lid(0), (k % 3) as f64)); return }
+            1 => Trouble::Planes,
+            _ => Trouble::Breach((k % self.holds.len().max(1) as u64) as usize),
+        };
         self.due = Some((q, 30.0 + (k / 7 % 60) as f64));
     }
     fn mend(&mut self) {
         // Nie w czasie strzalow, nie przy powierzchni i nie tam, gdzie kadlub juz prawie trzeszczy.
         let calm = self.hatch() > 10.0 && self.depth < 0.6 * self.sheet.crush && self.queue.is_empty() && !self.tubes.iter().any(|q| matches!(q, TubeState::Busy { .. })) && self.flights.iter().all(|f| matches!(f.phase, Phase::Done(_)));
-        if let Some((q, left)) = &mut self.due { if calm { *left -= DT; if *left <= 0.0 { let q = *q; self.due = None; self.strike(q) } } }
+        if let Some((q, left)) = &mut self.due { if calm && !matches!(q, Trouble::Lid(_)) { *left -= DT; if *left <= 0.0 { let q = *q; self.due = None; self.strike(q) } } }
         let Some((q, left)) = &mut self.trouble else { return };
         *left -= DT;
         if *left > 0.0 { return }
@@ -437,10 +449,13 @@ impl Trial {
         self.track();
     }
 
+    /// Po takiej przerwie salwa jest skonczona [s]. Czekanie na zacieta pokrywe jej nie konczy.
+    fn pause(&self) -> f64 { SETTLE + if self.events.iter().rev().take_while(|e| e.0 >= self.swing.last).any(|e| matches!(e.1, Event::Trouble(Trouble::Lid(_)))) { 2.0 * PRY } else { 0.0 } }
     /// Zapisuje slad drogi i ruch okretu w czasie salwy.
     fn track(&mut self) {
+        let pause = self.pause();
         let q = &mut self.swing;
-        if q.shots > 0 && self.time - q.last <= SETTLE && self.crushed.is_none() { (q.low, q.high, q.pitch) = (q.low.max(self.depth), q.high.min(self.depth), q.pitch.max(self.pitch.abs())) }
+        if q.shots > 0 && self.time - q.last <= pause && self.crushed.is_none() { (q.low, q.high, q.pitch) = (q.low.max(self.depth), q.high.min(self.depth), q.pitch.max(self.pitch.abs())) }
         // Predkosc zmienia sie wolno, wystarczy sluchac piec razy na sekunde.
         if self.fixed || (self.time / DT).round() as u64 % 10 != 0 { return }
         let (heard, up) = (heard(total(&self.noise())), self.hatch() < 0.0);
@@ -602,10 +617,12 @@ impl Trial {
                 self.tubes[i] = TubeState::Busy { left: all, all };
                 self.wait = if tube.launch == Launch::Lift { all + 1.0 } else { self.project.salvo.gap.max(1.0) };
                 self.say(Event::Open(i));
+                if let Some((Trouble::Lid(_), n)) = &mut self.due { if *n < 1.0 { self.due = None; self.strike(Trouble::Lid(i)) } else { *n -= 1.0 } }
             }
         }
         for i in 0..self.tubes.len() {
             match self.tubes[i] {
+                TubeState::Busy { .. } if matches!(self.trouble, Some((Trouble::Lid(q), _)) if q == i) => {}
                 TubeState::Busy { left, all } if left > DT => self.tubes[i] = TubeState::Busy { left: left - DT, all },
                 TubeState::Busy { .. } => self.launch(i, &tube, mass),
                 // Po strzalach z powierzchni zaloga zalewa puste rury przed zanurzeniem, inaczej okret bylby za lekki.
@@ -631,7 +648,7 @@ impl Trial {
         let x = self.sheet.tubes[i];
         let mut f = Flight { over: 0.0, ..self.shot(i) };
         self.say(Event::Fired(i));
-        if self.swing.shots == 0 || self.time - self.swing.last > SETTLE + 1.0 { self.swing = Swing { first: self.time, depth: self.depth, low: self.depth, high: self.depth, ..Default::default() } }
+        if self.swing.shots == 0 || self.time - self.swing.last > self.pause() + 1.0 { self.swing = Swing { first: self.time, depth: self.depth, low: self.depth, high: self.depth, ..Default::default() } }
         (self.swing.shots, self.swing.last) = (self.swing.shots + 1, self.time);
         if tube.launch == Launch::Lift {
             // Rakieta stoi na stole nad pokladem.

@@ -287,8 +287,9 @@ Od zlecenia 6 w **drugim i następnym podejściu po medalu Zaliczone** oraz zaws
 | Pokrywa się nie domyka | Rura zostaje zalana: wyrównaj trym i zmień kolejność |
 | Zacięte stery na zanurzanie | Jest prędkość: cofnij śrubą. Nie ma: przelej trym na rufę |
 
-**W grze są na razie dwie** (`Trial::strike`, `tests/awarie.rs`), od zadania „Osiem w rzędzie”, w każdym podejściu po medalu Zaliczone, na zmianę:
+**W grze są trzy** (`Trial::strike`, `tests/awarie.rs`), od zadania „Osiem w rzędzie”, w każdym podejściu po medalu Zaliczone, na zmianę:
 
+- **Zacięta pokrywa:** przy pierwszym, drugim albo trzecim otwarciu w salwie jedna pokrywa staje na 60 s. Rakieta czeka, a pozostałe lecą dalej, a spóźniona trafia tuż obok innego strzału. Bez reakcji „Szesnaście” odchyla się o 4,7 m (limit 5 m), po wstrzymaniu salwy o 0,7 m, ale salwa trwa 25–55 s dłużej [W]. Rakiety bez zapłonu nie ma: przy celu „osiem z ośmiu” odbierałaby zadanie bez żadnej decyzji.
 - **Przeciek:** dziura 15 cm, łatanie trwa 4 min. Na 35 m każdy sprawdzony okręt zostaje na głębokości. Na 100 m przy 5 węzłach „Osiem w rzędzie” bez reakcji opada na ok. 260 m, a „Szesnaście” stoi, bo ma mocniejszą pompę i większy zbiornik [W].
 - **Stery zacięte na zanurzanie:** 90 s. Przy 20 węzłach ciągną ok. 65 m w dół, a po zatrzymaniu śruby o połowę mniej [W].
 

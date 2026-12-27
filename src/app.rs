@@ -181,7 +181,7 @@ impl App {
             "zadanie" => { let i: usize = rest.parse().unwrap(); self.open(order::ALL[i].starter()); self.take(Some(i)) }
             "samouczek" => lesson::start(self, rest.parse().unwrap()),
             "krok" => { let n = rest.parse().unwrap(); self.lesson.as_mut().expect("samouczek").step = n }
-            "awaria" => { let v = self.trial.as_mut().expect("proba"); v.t.strike(if rest == "stery" { Trouble::Planes } else { Trouble::Breach(0) }) }
+            "awaria" => { let v = self.trial.as_mut().expect("proba"); if rest == "pokrywa" { v.t.due = Some((Trouble::Lid(0), 0.0)) } else { v.t.strike(if rest == "stery" { Trouble::Planes } else { Trouble::Breach(0) }) } }
             "schemat" => self.real = false,
             "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
             "ziarno" => self.grain = rest.parse().unwrap(),

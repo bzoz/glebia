@@ -72,3 +72,48 @@ fn awaria_przychodzi_dopiero_po_medalu() {
     }
     assert!(kinds[0] != kinds[1]);
 }
+/// Cala salwa gotowca; `lid` mowi, przy ktorym otwarciu zacina sie pokrywa, a `hold`, czy gracz czeka z reszta na te rakiete.
+fn salvo(id: &str, down: f64, hatch: f64, knots: f64, lid: Option<f64>, hold: bool) -> (Trial, Run) {
+    let o = order(id);
+    let (mut t, mut run) = (o.trial(&o.starter()), Run::new(o));
+    let mut go = |t: &mut Trial, secs: f64| for _ in 0..(secs * 10.0) as usize { t.step(0.1); run.update(t) };
+    (t.orders.depth, t.orders.speed) = (down, 20.0 * KNOT);
+    go(&mut t, 1200.0);
+    (t.orders.depth, t.orders.speed) = (hatch + t.sheet.outer / 2.0 + t.sheet.hump, knots * KNOT);
+    go(&mut t, 1500.0);
+    t.due = lid.map(|n| (Trouble::Lid(0), n));
+    t.salvo();
+    if hold {
+        while t.trouble.is_none() { go(&mut t, 0.1) }
+        t.queue.clear();
+        while t.trouble.is_some() || t.tubes.iter().any(|q| matches!(q, TubeState::Busy { .. })) { go(&mut t, 0.1) }
+        go(&mut t, 20.0);
+        t.salvo();
+    }
+    go(&mut t, 900.0);
+    (t, run)
+}
+#[test]
+fn zacieta_pokrywa_opoznia_jedna_rakiete() {
+    for (id, down, hatch, v) in [("osiem", 200.0, 25.0, 4.0), ("szesnascie", 210.0, 30.0, 4.0), ("daleko", 300.0, 40.0, 5.0)] {
+        let (t, run) = salvo(id, down, hatch, v, None, false);
+        assert!(run.medals(&t).passed, "{id} bez awarii: {run:?}");
+        for n in 0..3 { for hold in [false, true] {
+            let (q, run) = salvo(id, down, hatch, v, Some(n as f64), hold);
+            let i = t.flights[n].tube;
+            let at = |t: &Trial| t.flights.iter().find(|f| f.tube == i).unwrap().time;
+            println!("{id} {n} {hold}: {} salwa {:.0} s, dryf {:.1} zamiast {:.1}, przechyl {:.2} zamiast {:.2}", run.medals(&q).passed, q.swing.last - q.swing.first, q.swing.drift(), t.swing.drift(), q.swing.pitch.to_degrees(), t.swing.pitch.to_degrees());
+            assert!(q.seen(Event::Trouble(Trouble::Lid(i))) && q.seen(Event::Fixed(Trouble::Lid(i))) && (at(&q) - at(&t) - PRY).abs() < 1.0);
+        } }
+    }
+}
+#[test]
+fn co_trzecie_podejscie_zacina_pokrywe() {
+    let mut t = order("osiem").trial(&order("osiem").starter());
+    t.plot(3);
+    assert!(matches!(t.due, Some((Trouble::Lid(_), n)) if n < 3.0));
+    // Sama z siebie nie przychodzi: dopiero przy salwie.
+    t.submerge(40.0);
+    for _ in 0..300 { t.step(1.0) }
+    assert!(t.trouble.is_none() && t.due.is_some());
+}
