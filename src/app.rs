@@ -83,6 +83,7 @@ pub struct App {
     taught: bool,
     /// Krotki komunikat i ile jeszcze ma byc widoczny.
     pub toast: Option<(String, f32)>,
+    pub sound: crate::sound::Sound,
 }
 impl Default for App {
     fn default() -> Self { Self::new() }
@@ -94,7 +95,7 @@ impl App {
         App {
             paint: Some(Paint::new()), scroll: Default::default(), dpi: 1.0, card: 0, saved: None, scene: None, real: true, live: None, grain: 0, pace: Pace::default(), lag: 0.0, flat: false, time: 0.0, held: None, marks: vec![], tab: Tab::Orders,
             shape: Shape::of(&project, &sheet), sheet, settled: project.clone(), project, undo: vec![], redo: vec![],
-            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, tries: 0, kept: None, lesson: None, learned: Default::default(), taught: false, toast: None,
+            design: Default::default(), trial: None, order: None, progress: Progress::default(), earned: false, tries: 0, kept: None, lesson: None, learned: Default::default(), taught: false, toast: None, sound: Default::default(),
         }
     }
     pub fn open(&mut self, p: Project) { self.undo.push(self.settled.clone()); self.project = p; self.settled = self.project.clone(); self.refresh(); self.design.chosen = None }
@@ -208,6 +209,7 @@ impl App {
         let under = self.lesson.as_ref().is_some_and(|r| inside(r.card, input.mouse));
         if input.ctrl && input.key(Key::Z) { self.swap(!input.shift) }
         if input.ctrl && input.key(Key::Y) { self.swap(false) }
+        if input.key(Key::M) { self.sound.on = !self.sound.on }
         // Ekran wypozycza czcionke i trzymany suwak na czas klatki.
         let mut paint = self.paint.take().unwrap();
         paint.clear();
@@ -236,6 +238,7 @@ impl App {
             if *left <= 0.0 { self.toast = None }
         }
         self.marks = u.marks;
+        self.sound.listen(self.trial.as_ref().filter(|_| self.tab == Tab::Trial));
         self.scroll = scroll;
         self.paint = Some(paint);
         self.held = held;

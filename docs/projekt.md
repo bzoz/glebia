@@ -673,7 +673,7 @@ Krótkie, osobne od zadań i zawsze dostępne nad ich listą (`src/screens/lesso
 - Rakieta: jeden człon, Ciekłe I i Stałe I, ładunek. Wyrzutnia: winda i powietrzna, sucha i zalana.
 - Próba: wodowanie, zanurzenie, głębokość, odpalenie, powtórka, raport, trzy medale.
 - Cząstki: balast, wyrzut, przebicie powierzchni, zapłon, przeciek, zgniecenie.
-- Widok Realistyczny jest główny, Schemat prosty. Gra jest po polsku i po angielsku. Napisy powstają po polsku, a tuż przed rysowaniem tłumaczy je tabela `src/lang/en.txt`. Nowy napis trzeba tam dopisać, inaczej nie przejdzie test `tests/angielski.rs`. Język bierze się z przeglądarki, a przycisk na liście zadań go zmienia.
+- Widok Realistyczny jest główny, Schemat prosty. Dźwięk liczy na bieżąco `src/sound.rs`, bez nagrań: fale, maszyny, śruba, powietrze, przeciek i silnik rakiety idą za wartościami z próby, a zdarzenia mają własne odgłosy. Wyłącza go przycisk w próbie albo klawisz M. Ping sonaru oznacza zrobiony cel. Gra jest po polsku i po angielsku. Napisy powstają po polsku, a tuż przed rysowaniem tłumaczy je tabela `src/lang/en.txt`. Nowy napis trzeba tam dopisać, inaczej nie przejdzie test `tests/angielski.rs`. Język bierze się z przeglądarki, a przycisk na liście zadań go zmienia.
 - **Nie ma:** hałasu, nasłuchu, dwóch rzędów, rejsów, niespodzianek, lodu.
 
 ### Kolejność prac

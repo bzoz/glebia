@@ -133,6 +133,9 @@ pub fn goals(v: &View, u: &mut Ui, f: R) {
     }
 }
 
+/// Wylacznik dzwieku; to samo robi klawisz M.
+pub fn loud(a: &mut App, u: &mut Ui, r: R) { if u.button(r, if a.sound.on { "Wycisz" } else { "Włącz dźwięk" }, false) { a.sound.on = !a.sound.on } }
+
 /// Co gracz wybral na karcie wyniku.
 pub enum Choice { Close, Fix(Option<Owner>), Again, Next }
 

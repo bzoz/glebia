@@ -274,6 +274,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
     if let Some(i) = u.choice(r, &["Schemat", "Realistyczny"], a.live.is_some() as usize) {
         a.real = i == 1;
     }
+    orders::loud(a, u, [r[0] + r[2] + 8.0 * s, r[1], 98.0 * s, 30.0 * s]);
     // Takze przy pierwszym wejsciu, zeby bylo wiadomo, skad schemat.
     if a.real && a.flat { a.real = false; a.say("Widok realistyczny potrzebuje WebGPU, a ta przeglądarka go nie włączyła.") }
     orders::goals(&v, u, f);

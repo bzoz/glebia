@@ -3,7 +3,7 @@ use glebia::{app::*, lang::*, model::{order::*, report::*, trial::*, *}, ui::Inp
 use std::collections::HashSet;
 
 /// Napisy, ktorych gracz nie widzi w grze.
-const HIDDEN: [&str; 16] = ["od nowa", "{} Stuknij Od nowa", "dzień {},", "palec oderwany", "dwa razy dalej to", "Uchwyt długości", "Uchwyt średnicy", "nieznane polecenie {}", "petla okna", "Barlow", "glebia-", "{}. {}", "{} {}", "tylko {}", "Vulkan!", "WebGPU:"];
+const HIDDEN: [&str; 17] = ["dzwiek: ", "od nowa", "{} Stuknij Od nowa", "dzień {},", "palec oderwany", "dwa razy dalej to", "Uchwyt długości", "Uchwyt średnicy", "nieznane polecenie {}", "petla okna", "Barlow", "glebia-", "{}. {}", "{} {}", "tylko {}", "Vulkan!", "WebGPU:"];
 
 fn shape(t: &str) -> String {
     let (mut out, mut rest) = (String::new(), t);

@@ -48,6 +48,9 @@ fn main() {
     let frames = (secs * fps as f32).max(1.0) as u32;
     let start = std::time::Instant::now();
     let mut lift = false;
+    // Dzwiek nagrania do osobnego pliku.
+    let wav = a.iter().position(|x| x == "--wav").map(|i| a[i + 1].clone());
+    let mut heard: Vec<f32> = vec![];
     for f in 0..frames {
         input.settle();
         if std::mem::take(&mut lift) { (input.left, input.released) = (false, true) }
@@ -73,6 +76,7 @@ fn main() {
             }
         }
         app.draw(&mut press, &input, w, h, 1.0 / fps as f32, &view);
+        if wav.is_some() { let n = heard.len(); heard.resize(n + (glebia::sound::RATE / fps as f32) as usize, 0.0); app.sound.fill(&mut heard[n..]) }
         if still && f + 1 < frames { press.device.poll(wgpu::Maintain::Wait); continue }
         let mut e = press.device.create_command_encoder(&Default::default());
         e.copy_texture_to_buffer(tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } }, tex.size());
@@ -88,5 +92,12 @@ fn main() {
     }
     drop(enc.stdin.take());
     assert!(enc.wait().unwrap().success());
+    if let Some(p) = wav {
+        let (n, rate) = (heard.len() as u32 * 2, glebia::sound::RATE as u32);
+        let mut b: Vec<u8> = vec![];
+        for q in [&b"RIFF"[..], &(36 + n).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes(), &rate.to_le_bytes(), &(rate * 2).to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &n.to_le_bytes()] { b.extend(q) }
+        for q in &heard { b.extend(((q * 32767.0) as i16).to_le_bytes()) }
+        std::fs::write(p, b).unwrap();
+    }
     println!("{frames} klatek w {:.1} s", start.elapsed().as_secs_f32());
 }

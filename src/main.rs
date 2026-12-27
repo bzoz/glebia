@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use glebia::app::App;
-use glebia::paint::Press;
+use glebia::{paint::Press, sound};
 use glebia::ui::{Input, Key};
 use glebia::touch::{Fingers, Phase};
 use std::cell::RefCell;
@@ -31,11 +31,17 @@ mod page {
         pub fn angielski() -> bool;
         #[wasm_bindgen(js_namespace = window)]
         pub fn mow(english: bool);
+        /// Ile probek dzwieku strona chce dostac; zero, dopoki gracz niczego nie dotknal.
+        #[wasm_bindgen(js_namespace = window)]
+        pub fn brakuje(rate: f32) -> u32;
+        #[wasm_bindgen(js_namespace = window)]
+        pub fn graj(t: &[f32]);
     }
     pub const NAME: &str = "glebia-projekt";
     pub const MEDALS: &str = "glebia-postep";
     pub const ORDER: &str = "glebia-zadanie";
     pub const LESSONS: &str = "glebia-samouczki";
+    pub const SOUND: &str = "glebia-dzwiek";
     // Pamiec bywa wylaczona, na przyklad w trybie prywatnym; gra dziala wtedy bez zapisu.
     fn memory() -> Option<web_sys::Storage> { web_sys::window()?.local_storage().ok()? }
     pub fn load(name: &str) -> Option<String> { memory()?.get_item(name).ok()? }
@@ -43,6 +49,40 @@ mod page {
 }
 
 struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, press: Press, view: wgpu::TextureFormat }
+
+/// Karta dzwiekowa komputera. Gra dokłada probki co klatke, a karta zabiera je w swoim rytmie.
+#[cfg(not(target_arch = "wasm32"))]
+struct Speaker { queue: Arc<std::sync::Mutex<std::collections::VecDeque<f32>>>, _stream: cpal::Stream }
+#[cfg(not(target_arch = "wasm32"))]
+impl Speaker {
+    /// Bez karty dzwiekowej gra dziala po cichu.
+    fn new() -> Option<Speaker> {
+        use cpal::traits::*;
+        let dev = cpal::default_host().default_output_device()?;
+        let set = dev.default_output_config().ok()?;
+        if set.sample_format() != cpal::SampleFormat::F32 { return None }
+        let (wide, step) = (set.channels() as usize, sound::RATE / set.sample_rate().0 as f32);
+        let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::<f32>::new()));
+        let from = queue.clone();
+        // Karta ma wlasna czestotliwosc, wiec probki sa laczone odcinkami prostych.
+        let (mut at, mut a, mut b) = (0.0f32, 0.0f32, 0.0f32);
+        let stream = dev.build_output_stream(&set.into(), move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
+            let mut q = from.lock().unwrap();
+            for f in out.chunks_mut(wide) {
+                at += step;
+                while at >= 1.0 { at -= 1.0; a = b; b = q.pop_front().unwrap_or(b * 0.99) }
+                f.fill(a + (b - a) * at);
+            }
+        }, |e| eprintln!("dzwiek: {e}"), None).ok()?;
+        stream.play().ok()?;
+        Some(Speaker { queue, _stream: stream })
+    }
+    fn feed(&self, s: &mut sound::Sound) {
+        let n = (sound::RATE * 0.08) as usize;
+        let have = self.queue.lock().unwrap().len();
+        if have < n { let mut t = vec![0.0; n - have]; s.fill(&mut t); self.queue.lock().unwrap().extend(t) }
+    }
+}
 
 struct Shell {
     window: Option<Arc<Window>>,
@@ -56,6 +96,11 @@ struct Shell {
     /// Jezyk, o ktorym strona juz wie.
     #[cfg(target_arch = "wasm32")]
     english: bool,
+    /// Czy dzwiek byl wlaczony, gdy ostatnio zapisano wybor.
+    #[cfg(target_arch = "wasm32")]
+    loud: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    speaker: Option<Speaker>,
 }
 
 impl Screen {
@@ -109,6 +154,7 @@ fn key(c: KeyCode) -> Option<Key> {
         KeyCode::KeyD => Key::D,
         KeyCode::KeyR => Key::R,
         KeyCode::KeyF => Key::F,
+        KeyCode::KeyM => Key::M,
         KeyCode::Digit1 => Key::One,
         KeyCode::Digit2 => Key::Two,
         KeyCode::Digit3 => Key::Three,
@@ -156,7 +202,12 @@ impl Shell {
             if let Some(t) = self.app.store_lessons() { page::save(page::LESSONS, &t) }
             if let Some(t) = self.app.store_order() { page::save(page::ORDER, t) }
             if self.app.english() != self.english { self.english = !self.english; page::mow(self.english) }
+            if self.app.sound.on != self.loud { self.loud = !self.loud; page::save(page::SOUND, if self.loud { "tak" } else { "nie" }) }
+            let n = page::brakuje(sound::RATE) as usize;
+            if n > 0 { let mut t = vec![0.0; n]; self.app.sound.fill(&mut t); page::graj(&t) }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(q) = &self.speaker { q.feed(&mut self.app.sound) }
         s.window.request_redraw();
     }
 }
@@ -237,7 +288,7 @@ fn main() {
     std::panic::set_hook(Box::new(|e| page::blad(&e.to_string())));
     let el = EventLoop::new().expect("okno");
     #[allow(unused_mut)]
-    let mut shell = Shell { window: None, ready: Default::default(), s: None, app: App::new(), input: Input::default(), fingers: Default::default(), last: Instant::now(), #[cfg(target_arch = "wasm32")] english: false };
+    let mut shell = Shell { window: None, ready: Default::default(), s: None, app: App::new(), input: Input::default(), fingers: Default::default(), last: Instant::now(), #[cfg(target_arch = "wasm32")] english: false, #[cfg(target_arch = "wasm32")] loud: true, #[cfg(not(target_arch = "wasm32"))] speaker: Speaker::new() };
     #[cfg(target_arch = "wasm32")]
     {
         use winit::platform::web::EventLoopExtWebSys;
@@ -248,6 +299,8 @@ fn main() {
         if let Some(t) = page::load(page::ORDER) { shell.app.restore_order(&t) }
         shell.english = page::angielski();
         shell.app.speak(shell.english);
+        shell.loud = page::load(page::SOUND).as_deref() != Some("nie");
+        shell.app.sound.on = shell.loud;
         el.spawn_app(shell);
     }
     #[cfg(not(target_arch = "wasm32"))]

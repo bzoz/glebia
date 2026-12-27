@@ -21,7 +21,7 @@ pub fn inside(r: R, p: V2) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Key { Space, Escape, Delete, Enter, Left, Right, Up, Down, Tab, Z, Y, D, R, F, One, Two, Three, Four }
+pub enum Key { Space, Escape, Delete, Enter, Left, Right, Up, Down, Tab, Z, Y, D, R, F, M, One, Two, Three, Four }
 
 #[derive(Clone, Debug, Default)]
 pub struct Input {
