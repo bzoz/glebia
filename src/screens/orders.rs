@@ -110,8 +110,9 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
 pub fn goals(v: &View, u: &mut Ui, f: R) {
     let Some(run) = &v.run else { return };
     let s = u.s;
-    // Pod celami jedno zdanie: jak idzie pierwszy z niezrobionych.
-    let now = run.goals.iter().find(|g| !g.done()).map_or("", |g| g.text());
+    // Pod pierwszym niezrobionym celem jedno zdanie: jak idzie.
+    let first = run.goals.iter().position(|g| !g.done());
+    let now = first.map_or("", |i| run.goals[i].text());
     let high = if now.is_empty() { 71.0 } else { 92.0 } * s;
     let (x, y) = (f[0] + 10.0 * s, f[1] + f[3] - high - 10.0 * s);
     let wide = (f[2] - 86.0 * s).min(330.0 * s);
@@ -121,12 +122,12 @@ pub fn goals(v: &View, u: &mut Ui, f: R) {
         let px = (13.0 * s).min(13.0 * s * (wide - 34.0 * s) / u.p.width(text, 13.0 * s, Medium).max(1.0));
         u.p.text(x + 26.0 * s, q, text, px, Medium, c);
     };
-    for (g, t) in run.goals.iter().zip(&run.order.goals) {
+    for (i, (g, t)) in run.goals.iter().zip(&run.order.goals).enumerate() {
         tick(u, x + 13.0 * s, q - 4.5 * s, 6.0 * s, g);
         line(u, q, t.text, if g.done() { GREEN } else { NIGHT.text });
         q += 21.0 * s;
+        if first == Some(i) && !now.is_empty() { line(u, q, now, ACCENT); q += 21.0 * s }
     }
-    if !now.is_empty() { line(u, q, now, ACCENT) }
 }
 
 /// Co gracz wybral na karcie wyniku.

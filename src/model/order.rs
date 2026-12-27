@@ -418,10 +418,11 @@ impl Need {
             }
             Need::Volley { count, hatch, drift, km, within } => {
                 let far = t.sheet.rocket.range;
-                let good: Vec<&Flight> = t.flights.iter().filter(|f| flew(f) && !lift && from(f, hatch - drift)).collect();
+                let good: Vec<&Flight> = t.flights.iter().filter(|f| flew(f) && !lift && from(f, hatch - drift) && t.full(f.wave)).collect();
+                if good.is_empty() && t.flights.iter().any(|f| !t.full(f.wave)) { return doing(0.0, "strzelaj dalej od lodu, przy pełnej fali".into()) }
                 if !good.is_empty() && far < km { return doing(0.0, format!("zasięg {} km z {}", num(far, 0), num(km, 0))) }
                 if good.windows(count).any(|q| from(q[0], hatch) && q[count - 1].time - q[0].time <= within) { return State::Done }
-                let Some(first) = t.flights.iter().find(|f| from(f, hatch)) else { return sink(hatch) };
+                let Some(first) = t.flights.iter().find(|f| from(f, hatch) && t.full(f.wave)) else { return sink(hatch) };
                 let left = within - (t.time - first.time);
                 doing(good.len() as f64 / count as f64, if left >= 0.0 && good.len() < count { format!("{} z {count}, zostało {}", good.len(), clock(left)) } else { format!("{} z {count} na czas", good.iter().filter(|f| f.time - first.time <= within).count()) })
             }
@@ -452,11 +453,12 @@ impl Need {
                 if soft && t.blew { return doing(0.0, "balast był szasowany".into()) }
                 if t.gap.is_some() { return State::Done }
                 if t.sea.strip[0] > t.x { return doing(0.0, format!("do lodu {} km", num((t.sea.strip[0] - t.x) / 1e3, 1))) }
+                if t.x > t.sea.strip[1] { return doing(0.0, "lód został za rufą, zacznij od nowa".into()) }
                 if t.stuck { doing(0.5 + 0.5 * t.push / t.hard(), format!("wypór pcha z siłą {} t, trzeba {}", num(t.push.max(0.0), 0), num(t.hard(), 0))) } else { State::Todo }
             }
             Need::Hole { count, km, within } => {
                 let far = t.sheet.rocket.range;
-                let good: Vec<f64> = t.flights.iter().filter(|f| flew(f) && t.gap.is_some() && f.hatch < 0.0).map(|f| f.time).collect();
+                let good: Vec<f64> = t.flights.iter().filter(|f| flew(f) && t.gap.is_some()).map(|f| f.time).collect();
                 if !good.is_empty() && far < km { return doing(0.0, format!("zasięg {} km z {}", num(far, 0), num(km, 0))) }
                 if good.windows(count).any(|q| q[count - 1] - q[0] <= within) { return State::Done }
                 let Some(first) = good.first() else { return if t.gap.is_some() && t.surfaced() { doing(0.1, "przerębel gotowy, można strzelać".into()) } else { State::Todo } };

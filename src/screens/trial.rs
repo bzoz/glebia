@@ -127,6 +127,8 @@ impl View {
         let r = self.run.as_ref()?;
         r.goals.iter().zip(&r.order.goals).filter(|q| !q.0.done()).find_map(|(_, g)| match g.need {
             Need::Deep(m) | Need::Under { depth: m, .. } | Need::Proof { depth: m, .. } => Some((m, false)),
+            // Lod jeszcze daleko albo juz za rufa: wynurzenie nic nie da, a przerywa cichy odcinek.
+            Need::Crack { .. } if !(self.t.sea.strip[0]..=self.t.sea.strip[1]).contains(&self.t.x) => None,
             Need::Back(_) | Need::Dry(_) | Need::Lift(_) | Need::Deck { .. } | Need::Crack { .. } | Need::Hole { .. } => Some((0.0, false)),
             // W rejs wyplywa sie juz na glebokosci, z ktorej padnie strzal.
             Need::Voyage { .. } => r.order.goals.iter().find_map(|g| if let Need::Aged { hatch, .. } = g.need { Some((hatch, true)) } else { None }),
@@ -135,7 +137,9 @@ impl View {
         })
     }
     /// Ile jest niezrobionych celow, ktore wymagaja dlugiego rejsu, i czy okret wlasnie plynie.
-    fn legs(&self) -> usize { self.run.as_ref().map_or(0, |r| r.goals.iter().chain([&r.feat]).zip(r.order.goals.iter().chain([&r.order.feat])).filter(|(s, g)| !s.done() && matches!(g.need, Need::Passage { .. })).count()) + (self.t.sea.strip != WIDE && self.t.x < self.t.sea.strip[1]) as usize }
+    fn legs(&self) -> usize { self.run.as_ref().map_or(0, |r| r.goals.iter().chain([&r.feat]).zip(r.order.goals.iter().chain([&r.order.feat])).filter(|(s, g)| !s.done() && matches!(g.need, Need::Passage { .. })).count()) + (self.t.sea.strip != WIDE && self.t.x < self.t.sea.strip[1] + 400.0) as usize }
+    /// Dokad zejsc z powierzchni, gdy najblizszy cel jest wlasnie na niej.
+    fn below(&self) -> Option<f64> { self.run.as_ref()?.order.goals.iter().find_map(|g| if let Need::Under { depth, .. } = g.need { Some(depth) } else { None }) }
     fn cruise(&self) -> bool { self.there() && !self.t.surfaced() && self.t.v > 0.8 * self.t.orders.speed && self.t.v > KNOT && self.legs() > 0 }
     /// Ile dni trwa rejs w tym zadaniu i czy mozna teraz w niego wyplynac.
     fn voyage(&self) -> Option<(f64, bool)> {
@@ -152,7 +156,7 @@ impl View {
             self.t.step(0.1);
             self.sample();
             if let Some(r) = &mut self.run { r.update(&self.t) }
-            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom | Event::Trouble(_) | Event::Stuck | Event::Cracked | Event::Roof | Event::Clear | Event::Edge)) { self.rate = 1.0; break }
+            if self.t.events[seen..].iter().any(|e| matches!(e.1, Event::Creak | Event::Leak(_) | Event::Bottom | Event::Trouble(_) | Event::Stuck | Event::Cracked | Event::Roof | Event::Clear | Event::Edge | Event::Thin)) { self.rate = 1.0; break }
         }
         self.veil = 1.0;
         self.aim(100.0, 1.0);
@@ -214,6 +218,8 @@ fn story(t: &Trial) -> (String, Col) {
         Event::Stuck if t.stuck => (format!("Kiosk opiera się o lód. Wypór pcha go z siłą {} t, a lód pęknie przy {} t. Okręt musi być lżejszy.", num(t.push.max(0.0), 0), num(t.hard(), 0)), ACCENT),
         Event::Roof => (format!("Nad okrętem jest lód, jeszcze przez {} km. Nie da się tu wynurzyć bez przebicia go kioskiem.", num((t.sea.strip[1] - t.x) / 1e3, 1)), ACCENT),
         Event::Edge => ("Krawędź lodu zatrzymała okręt. Zanurz się i płyń pod nim.".into(), ACCENT),
+        Event::Thin => (format!("Lód kończy się za {} km. Zatrzymaj okręt i wynurz się teraz, bo cofnąć się nie da.", num((t.sea.strip[1] - t.x).max(0.0) / 1e3, 1)), ACCENT),
+        Event::Clear if t.gap.is_none() => ("Okręt wypłynął spod lodu, ale go nie przebił. Cofnąć się nie da, więc zacznij od nowa.".into(), RED),
         Event::Clear => ("Okręt wypłynął spod lodu na otwarte morze.".into(), GREEN),
         Event::Cracked => ("Lód pękł! Okręt wynurza się w przeręblu.".into(), GREEN),
         Event::Bent => ("Lód pękł, ale zwykły kiosk się zgniótł. Do lodu trzeba wzmocnionego.".into(), RED),
@@ -404,7 +410,7 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
     let up = || ("Wynurz się".to_string(), 0.0);
     let (name, d) = v.next_depth().map(|(m, lid)| if m <= 0.0 { up() } else if lid { hatch(m) } else { (format!("Zejdź na {} m", num(m, 0)), m) })
         .filter(|q| (q.1 - v.aim_depth).abs() > 0.5)
-        .unwrap_or_else(|| if v.aim_depth <= 0.0 { hatch(25.0) } else { up() });
+        .unwrap_or_else(|| if v.aim_depth > 0.0 { up() } else if let Some(m) = v.below() { (format!("Zejdź na {} m", num(m, 0)), m) } else { hatch(25.0) });
     if u.button(r, &name, false) { v.aim_depth = d }
     y += 40.0 * s;
     if v.dull() { if u.button([10.0 * s, y, 205.0 * s, 34.0 * s], if v.cruise() { "Przewiń rejs" } else { "Przewiń do celu" }, false) || u.i.key(Key::F) { v.skip() } } else { u.p.frame(10.0 * s, y, 205.0 * s, 34.0 * s, 5.0 * s, 1.0 * s, alpha(u.l.edge, 0.4)); u.p.center(112.0 * s, y + 22.0 * s, "Przewiń do celu", 14.0 * s, Regular, alpha(u.l.sub, 0.5)) }

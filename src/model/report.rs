@@ -327,6 +327,7 @@ fn lack(t: &Trial, need: Need) -> Why {
             if far < km { return short(km) }
             let good: Vec<&Flight> = t.flights.iter().filter(|f| flew(f) && from(f, hatch - drift)).collect();
             if t.flights.is_empty() { return none() }
+            if good.iter().filter(|f| t.full(f.wave)).count() < count && t.flights.iter().any(|f| !t.full(f.wave)) { return w(None, "Przy lodzie fala jest za mała, więc te strzały się nie liczą.".into(), "Odpłyń co najmniej pół kilometra od lodu i dopiero strzelaj.".into()) }
             if good.len() < count { return shallow(hatch - drift).unwrap_or_else(|| w(None, format!("Poleciało {} z {count} rakiet.", good.len()), "Odpal wszystkie jedną salwą.".into())) }
             let took = good[good.len() - 1].time - good[good.len() - count].time;
             if took > within { return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(took, 0), num(within, 0)), format!("Ustaw odstęp najwyżej {} s.", num(down(within / (count - 1) as f64, 5.0), 0))) }
@@ -363,13 +364,20 @@ fn lack(t: &Trial, need: Need) -> Why {
             if t.seen(Event::Bent) { return w(Some(Owner::Hull), "Lód zgniótł zwykły kiosk.".into(), "W projekcie kadłuba wybierz kiosk do lodu.".into()) }
             if soft && t.blew { return w(None, "Lód pękł dopiero po szasowaniu.".into(), "Powiększ zbiornik kompensacyjny.".into()) }
             if t.seen(Event::Stuck) { return w(None, format!("Wypór pchał lód z siłą {} t, a trzeba {}.", num(t.push.max(0.0), 0), num(t.hard(), 0)), "Szasuj balast albo daj większy zbiornik kompensacyjny.".into()) }
+            if t.x < t.sea.strip[0] { return w(None, format!("Do lodu zostało {} km.", num((t.sea.strip[0] - t.x) / 1e3, 1)), "Płyń dalej pod wodą, a wynurz się dopiero pod lodem.".into()) }
+            if t.x > t.sea.strip[1] { return w(None, "Okręt przepłynął pod lodem i go nie przebił.".into(), "Zacznij od nowa i zatrzymaj się, zanim lód się skończy.".into()) }
             w(None, "Okręt nie dotknął jeszcze lodu.".into(), "Wynurz się.".into())
         }
         Need::Hole { count, km, within } => {
             if t.tubes.len() < count { return w(tubes(t), format!("Okręt ma za mało wyrzutni: {} z {count}.", t.tubes.len()), "Dodaj kolumny albo drugi rząd.".into()) }
             if far < km { return short(km) }
             if t.flights.is_empty() { return none() }
-            w(None, format!("Z przerębla poleciało {} z {count} rakiet w {} min.", t.flights.iter().filter(|f| flew(f) && f.hatch < 0.0).count(), num(within / 60.0, 0)), "Stój w przeręblu i odpal całą salwę.".into())
+            let good: Vec<&Flight> = t.flights.iter().filter(|f| flew(f)).collect();
+            if good.len() >= count {
+                let took = good[good.len() - 1].time - good[good.len() - count].time;
+                return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(took, 0), num(within, 0)), "Odpal wszystkie jedną salwą.".into())
+            }
+            w(None, format!("Z przerębla poleciało {} z {count} rakiet.", good.len()), "Stój w przeręblu i odpal całą salwę.".into())
         }
         Need::Under { depth, .. } => w(None, format!("Okręt nie wrócił pod lód na {}.", m(depth)), "Zanurz się po salwie.".into()),
         Need::Passage { km, within, heard } => {

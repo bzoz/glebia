@@ -27,6 +27,8 @@ pub struct Sea {
     /// Od ktorego do ktorego metra drogi lezy lod.
     pub strip: [f64; 2],
 }
+/// Tyle metrow przed koncem pasa lodu gra ostrzega, ze trzeba go przebic teraz.
+pub const THIN: f64 = 1500.0;
 /// Lod na calej drodze.
 pub const WIDE: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
 impl Default for Sea {
@@ -102,6 +104,8 @@ pub struct Flight {
     pub air: f64,
     /// Ile dni rejsu okret mial juz za soba.
     pub days: f64,
+    /// Wysokosc fali w tym miejscu [m].
+    pub wave: f64,
 }
 
 /// Po ilu sekundach od pierwszego pekniecia woda zgniata przedzial odlegly o tyle grodzi: pekaja one jedna po drugiej.
@@ -137,7 +141,9 @@ pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Op
     /// Srodek okretu wplynal pod pas lodu albo spod niego wyplynal.
     Roof, Clear,
     /// Okret na powierzchni doplynal do krawedzi lodu.
-    Edge }
+    Edge,
+    /// Pas lodu niedlugo sie skonczy, a okret go jeszcze nie przebil.
+    Thin }
 
 /// Niespodzianka: awaria, ktora nie wynika z projektu, ale od projektu zalezy, co wtedy zrobic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,6 +347,8 @@ impl Trial {
         let off = (a - self.x).max(self.x - b).max(0.0) - self.sheet.length / 2.0;
         Wave { height: w.height * (off / 300.0).clamp(0.0, 1.0), ..w }
     }
+    /// Czy fala ma tu pelna wysokosc; przy pasie lodu jest za mala.
+    pub fn full(&self, wave: f64) -> bool { self.sea.strip == WIDE || wave >= 0.9 * self.sea.wave.height }
     /// Od rufy do dziobu, liczac od srodka czesci walcowej.
     fn ends(&self) -> [f64; 2] { let half = (self.sheet.length - 3.5 * self.sheet.outer) / 2.0; [-half - 2.2 * self.sheet.outer, half + 1.3 * self.sheet.outer] }
     /// Lod w tym miejscu drogi, do rysowania: gorna i dolna krawedz [m pod lustrem]. W przereblu plywaja kawalki kry.
@@ -369,12 +377,17 @@ impl Trial {
             self.roof = !self.roof;
             self.say(if self.roof { Event::Roof } else { Event::Clear });
         }
+        // Okret nie ma biegu wstecz, wiec ostrzega, poki jeszcze zdazy sie zatrzymac.
+        let last = self.sea.strip[1] - THIN;
+        if self.gap.is_none() && self.x >= last && self.x - self.v * DT < last { self.say(Event::Thin) }
         let (ends, half) = (self.ends(), self.sheet.outer / 2.0);
-        // W przereblu okret nie ma dokad plynac: krawedz lodu go zatrzymuje.
-        if let Some(g) = self.gap.filter(|g| self.depth - half - self.sheet.sail() < self.sea.ice && (g[0] - self.x - ends[0]).abs() < 20.0) {
+        // W przereblu okret nie ma dokad plynac: krawedz lodu go zatrzymuje, chyba ze przerebel siega otwartego morza.
+        if let Some(g) = self.gap.filter(|g| self.depth - half - self.sheet.sail() < self.sea.ice && (g[0] - self.x - ends[0]).abs() < 20.0 && g[1] < self.sea.strip[1]) {
             self.v = (self.v * 0.98 - 0.01).max(0.0);
             let at = self.x.clamp(g[0] - ends[0], g[1] - ends[1]);
             if at != self.x { (self.x, self.v) = (at, 0.0) }
+            // Okret hamuje, zanim dotknie krawedzi, wiec mowi o tym, gdy juz stoi mimo rozkazu.
+            if self.orders.speed > KNOT && self.v < 0.1 && !self.events.iter().rev().take_while(|e| e.1 != Event::Cracked).any(|e| e.1 == Event::Edge) { self.say(Event::Edge) }
         }
         if ends.iter().all(|e| self.open(self.x + e)) {
             return;
@@ -445,6 +458,7 @@ impl Trial {
         }
         if t.launch == Launch::Air && self.need(t.pressure) > self.air { return Some("Za mało powietrza w butlach. Naładujesz je na powierzchni".into()) }
         if !self.open(self.x) { return Some("Nad wyrzutniami jest lód".into()) }
+        if !self.full(self.swell().height) { return Some("Przy lodzie fala jest za mała i strzał się nie liczy. Odpłyń dalej".into()) }
         if self.hatch() < 0.0 { return None }
         let s = eject(&self.sheet.slug, self.hatch(), t.pressure, self.v, &self.swell());
         if s.g > 10.0 { return Some("Rakieta pęknie w rurze".into()) }
@@ -487,8 +501,8 @@ impl Trial {
         self.track();
     }
 
-    /// Po takiej przerwie salwa jest skonczona [s]. Czekanie na zacieta pokrywe jej nie konczy.
-    fn pause(&self) -> f64 { SETTLE + if self.events.iter().rev().take_while(|e| e.0 >= self.swing.last).any(|e| matches!(e.1, Event::Trouble(Trouble::Lid(_)))) { 2.0 * PRY } else { 0.0 } }
+    /// Po takiej przerwie salwa jest skonczona [s]. Czekanie na zacieta pokrywe jej nie konczy, a mokra rura otwiera sie prawie minute przed strzalem.
+    fn pause(&self) -> f64 { SETTLE + if self.events.iter().rev().take_while(|e| e.0 >= self.swing.first - 60.0).any(|e| matches!(e.1, Event::Trouble(Trouble::Lid(_)))) { 2.0 * PRY } else { 0.0 } }
     /// Zapisuje slad drogi i ruch okretu w czasie salwy.
     fn track(&mut self) {
         let pause = self.pause();
@@ -678,7 +692,7 @@ impl Trial {
         let over = self.project.tubes().map_or(0.0, |q| q.2.pressure);
         Flight {
             tube: i, phase: Phase::Tube, x: self.x + x, y: -axis, vx: self.v, vy: 0.0, tilt: -angle, spin: 0.0, mass: s.mass, gimbal: 0.0, age: 0.0, top: -axis, most: 0.0, muzzle: 0.0, ignition: 0.0,
-            time: self.time, hatch: self.hatch(), speed: self.v, angle, over, air: self.air, days: self.days,
+            time: self.time, hatch: self.hatch(), speed: self.v, angle, over, air: self.air, days: self.days, wave: self.swell().height,
         }
     }
     fn launch(&mut self, i: usize, tube: &Tube, mass: f64) {

@@ -601,6 +601,13 @@ Trzeci projekt z tabeli zdobywa medal Oszczędny, a Popis („przez cieśninę z
 | 11 | **Cichy olbrzym** | 24 rakiety po 7500 km z 40 m w 12 min, 10 km w 66 min słyszalne najwyżej z 160 m, próba 280 m | 987 → 1065 | reaktor cichy, Stałe III, trzy człony | Skala |
 | 12 | **Rejs mistrzowski** | Jedna trasa: 20 km w 75 min słyszalne najwyżej z 500 m, lód 1 m między 30. a 34. km, 16 rakiet po 7000 km z 40 m w 10 min przy fali 5 m, zawsze dwie awarie | 767 → 825 | — | Egzamin i tablica rekordów |
 
+Zasady rejsu mistrzowskiego po przeglądzie z 27.12.2026:
+
+- Okręt nie ma biegu wstecz, więc 1,5 km przed końcem lodu gra ostrzega i zatrzymuje przewijanie. Kto minie lód, dowiaduje się, że musi zacząć od nowa.
+- Salwa liczy się tylko przy pełnej fali. Przy lodzie fala gaśnie, a strzał przez przerębel omijałby najtrudniejszą część zadania.
+- Szybki przycisk nie proponuje wynurzenia, dopóki okręt nie jest pod lodem, bo przerwałby cichy odcinek.
+- W zadaniu „Pod lodem” wolno strzelać przez przerębel także spod wody.
+
 Wzorce 1–8, 10 i 11 mieszczą się i ważą tyle, ile trzeba. Samą salwę symulowałem tylko w nr 6 i 8. W nr 6 pompa 0,3 t/s gubi 6,9 m głębokości, a 0,5 t/s tylko 3,0 m, przy suchych rurach i odstępie 45 s [W]. Nr 9 jest w grze [W]: osobny, mniejszy okręt z 4 rakietami w suchych rurach. Jego zbiornik kompensacyjny (54 t) nie wystarcza na 100 t potrzebne do złamania lodu, więc trzeba szasować; zbiornik 200 m³ przebija lód samymi pompami (Popis). Zwykły kiosk łamie lód, ale się gniecie i cel przepada. Próba zaczyna się 40 m pod lodem, a przerębel zostaje w miejscu przebicia. Nr 12 jest w grze [W]: `tests/zlecenia.rs` przepływa całą trasę sześć razy z różnymi parami awarii i gotowiec zalicza każdy rejs. Popis (330 m) wymaga kadłuba 11,5 m bez garbu za 661 mln, najtańszy sprawdzony okręt kosztuje 594 mln.
 
 Nr 11 jest w grze po nr 10 [W], bez tratwy: 160 m wymaga cichego reaktora i cichej maszynowni razem. Popis (125 m) wymaga kadłuba 11,5 m bez garbu za 909 mln, a Oszczędny wąskiego kadłuba 9,5 m ze stali B za 830 mln, więc to dwa różne okręty.
