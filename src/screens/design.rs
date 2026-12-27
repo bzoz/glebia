@@ -311,6 +311,18 @@ fn right(a: &mut App, u: &mut Ui, b: R) {
         if u.hit([x, from - 14.0 * s, wide, y - from], &n.text) { a.pick(Some(n.owner)) }
         y += 4.0 * s;
     }
+    // Zadanie: co z niego zalezy od projektu. Stukniecie prowadzi do czesci, ktora to zmienia.
+    if let Some(i) = a.order.filter(|_| a.lesson.is_none()) {
+        y += 12.0 * s;
+        u.text(x, y, "Wymagania zadania", 15.0, Bold, u.l.text);
+        y += 23.0 * s;
+        for q in crate::model::order::ALL[i].wants(&a.project, &sh) {
+            u.p.disc(x + 5.0 * s, y - 4.5 * s, 4.0 * s, if q.ok { GREEN } else { ACCENT });
+            u.row(x + 19.0 * s, y, wide - 19.0 * s, q.name, &q.value, if q.ok { u.l.text } else { ACCENT });
+            if u.hit([x, y - 15.0 * s, wide, 21.0 * s], q.name) { a.pick(Some(q.owner)) }
+            y += 21.0 * s;
+        }
+    }
     y += 4.0 * s;
     u.p.line([b[0], y], [w, y], 1.0, u.l.edge);
     y += 30.0 * s;

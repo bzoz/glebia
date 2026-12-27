@@ -295,3 +295,16 @@ fn rejs_mistrzowski() {
     assert_eq!(master(&quiet("Szeroki", 11.5, 40.0, 60.0, Grade::Standard), 8.8, Some(1)).end().0, medals(true, false, true));
     assert_eq!(master(&quiet("Tani", 11.0, 30.0, 50.0, Grade::Light), 8.8, Some(2)).end().0, medals(true, true, false));
 }
+/// Ekran projektu pokazuje wymagania zadania: gotowiec spelnia wszystkie, a pierwszy okret w duzym zadaniu wie, czego mu brakuje.
+#[test]
+fn wymagania_widac_w_projekcie() {
+    for o in &ALL {
+        let p = o.starter();
+        let q = o.wants(&p, &p.sheet());
+        println!("{}: {}", o.id, q.iter().map(|w| format!("{} {}", w.name, w.value)).collect::<Vec<_>>().join(", "));
+        assert!(q.iter().all(|w| w.ok), "{}: {:?}", o.id, q.iter().filter(|w| !w.ok).collect::<Vec<_>>());
+    }
+    let p = Project::first();
+    let bad = |id: &str| order(id).wants(&p, &p.sheet()).into_iter().filter(|w| !w.ok).map(|w| w.name).collect::<Vec<_>>();
+    for (id, name) in [("szesnascie", "Rakiety"), ("szesnascie", "Bez trzasków do"), ("daleko", "Zasięg"), ("fala", "Wyrzut"), ("lod", "Kiosk do lodu"), ("mistrz", "Słychać z")] { assert!(bad(id).contains(&name), "{id}: {:?}", bad(id)) }
+}

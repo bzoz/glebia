@@ -1,7 +1,7 @@
 //! Zamowienia: cele, budzet, medale i postep gracza. Czesc 5 z docs/projekt.md.
 //! Cele czyta sie z samej proby (`Trial`), wiec wynik nie zalezy od tego, jak czesto ekran pyta.
 
-use super::{shot::Wave, trial::*, *};
+use super::{boat::{Owner, Sheet}, shot::Wave, trial::*, *};
 use crate::ui::num;
 
 /// Ile metrow moze zabraknac do glebokosci z celu. Automat dochodzi do zadanej glebokosci powoli,
@@ -483,7 +483,59 @@ impl Need {
     }
 }
 
+/// Liczba z zadania, ktora widac juz w projekcie, przed proba.
+#[derive(Clone, Debug)]
+pub struct Want { pub name: &'static str, pub value: String, pub ok: bool, pub owner: Owner }
+
 impl Order {
+    /// Czego zadanie wymaga od samego projektu. Reszta zalezy od tego, jak gracz poplynie.
+    pub fn wants(&self, p: &Project, s: &Sheet) -> Vec<Want> {
+        let (mut calm, mut dry, mut knots, mut count, mut km, mut load, mut ice, mut lift, mut wet) = (0f64, 0f64, 0f64, 0, 0f64, 0f64, false, false, false);
+        let mut quiet: Option<(f64, f64)> = None;
+        for g in &self.goals {
+            match g.need {
+                Need::Deep(m) | Need::Back(m) | Need::Dry(m) | Need::Under { depth: m, .. } => dry = dry.max(m),
+                Need::Proof { depth, knots: k } => (calm, knots) = (calm.max(depth), knots.max(k)),
+                Need::Lift(m) => (lift, count, km) = (true, count.max(1), km.max(m)),
+                Need::Deck { count: n, km: m, payload, .. } => (lift, count, km, load) = (true, count.max(n), km.max(m), load.max(payload)),
+                Need::Range { km: m, .. } => (wet, count, km) = (true, count.max(1), km.max(m)),
+                Need::Pair { .. } => (wet, count) = (true, count.max(2)),
+                Need::Volley { count: n, km: m, .. } | Need::Aged { count: n, km: m, .. } => (wet, count, km) = (true, count.max(n), km.max(m)),
+                Need::Hole { count: n, km: m, .. } => (count, km) = (count.max(n), km.max(m)),
+                Need::Passage { km: m, within, heard } => {
+                    let pace = m * 1e3 / within;
+                    knots = knots.max(pace / KNOT);
+                    if heard.is_finite() { quiet = Some((pace, heard)) }
+                }
+                Need::Crack { .. } => ice = true,
+                _ => {}
+            }
+        }
+        let tubes = p.boat.sections.iter().find(|q| matches!(q.kind, SectionKind::Tubes { .. })).map_or(Owner::Hull, |q| Owner::Section(q.id));
+        let engine = p.boat.sections.iter().find(|q| matches!(q.kind, SectionKind::Reactor { .. })).map_or(Owner::Hull, |q| Owner::Section(q.id));
+        let mut out = vec![];
+        let mut add = |name, value: String, ok, owner| out.push(Want { name, value, ok, owner });
+        let of = |a: f64, b: f64, unit: &str| format!("{}{unit}, trzeba {}", num(a, 0), num(b, 0));
+        // Zaokraglenie w dol, zeby „300 z 300 m” nie swiecilo jako za malo.
+        if calm > 0.0 { let d = CREAK * s.crush; add("Bez trzasków do", of(d.floor(), calm, " m"), d >= calm, Owner::Hull) }
+        else if dry > 0.0 { let d = LEAK * s.crush; add("Bez przecieku do", of(d.floor(), dry, " m"), d >= dry, Owner::Hull) }
+        if knots > 0.0 { let v = s.speed / KNOT; add("Prędkość", format!("{} w., trzeba {}", num((v * 10.0).floor() / 10.0, 1), num((knots * 10.0).ceil() / 10.0, 1)), v >= knots, engine) }
+        if let Some((pace, heard)) = quiet {
+            // Srube ucisza glebokosc, wiec liczy sie najlepsza, na ktora okret schodzi spokojnie.
+            let m = super::boat::heard(super::boat::total(&s.noise(p, pace, (0.95 * CREAK * s.crush).min(150.0))));
+            add("Słychać z", format!("{} m, wolno {}", num(m.ceil(), 0), num(heard, 0)), m <= heard, engine);
+        }
+        if count > 0 { add("Rakiety", of(s.tubes.len() as f64, count as f64, ""), s.tubes.len() >= count, tubes) }
+        if km > 0.0 { add("Zasięg", of(s.rocket.range.floor(), km, " km"), s.rocket.range >= km, tubes) }
+        if load > 0.0 { add("Ładunek", of(p.rocket.payload, load, " kg"), p.rocket.payload >= load, tubes) }
+        if let Some((_, _, t)) = p.tubes() {
+            if lift && t.launch != Launch::Lift { add("Wyrzut", "potrzebna winda".into(), false, tubes) }
+            if wet && t.launch == Launch::Lift { add("Wyrzut", "powietrze albo gaz".into(), false, tubes) }
+        }
+        if ice { add("Kiosk do lodu", if p.boat.sail_ice { "jest" } else { "brak" }.into(), p.boat.sail_ice, Owner::Hull) }
+        add("Koszt", format!("{} mln, budżet {}", num(s.price, 0), num(self.budget, 0)), self.affordable(s.price), engine);
+        out
+    }
     /// Gotowiec, ktorym da sie zaliczyc to zamowienie.
     pub fn starter(&self) -> Project {
         match self.id {
