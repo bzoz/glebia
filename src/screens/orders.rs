@@ -109,6 +109,22 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     u.pane_end(6, b, 0.0, y);
 }
 
+/// Wymagania zadania obok tego, co okret juz ma; `only` zostawia wybrane wiersze. Oddaje nowe y.
+pub fn wants(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32, only: &[&str]) -> f32 {
+    let s = u.s;
+    let Some(i) = a.order.filter(|_| a.lesson.is_none()) else { return y0 };
+    let all = ALL[i].wants(&a.project, &a.sheet);
+    let mut y = y0;
+    for (n, q) in all.iter().filter(|q| only.is_empty() || only.contains(&q.name)).enumerate() {
+        if n == 0 { u.text(x, y, "Wymagania zadania", 15.0, Bold, u.l.text); y += 23.0 * s }
+        u.p.disc(x + 5.0 * s, y - 4.5 * s, 4.0 * s, if q.ok { GREEN } else { ACCENT });
+        u.row(x + 19.0 * s, y, wide - 19.0 * s, q.name, &q.value, if q.ok { u.l.text } else { ACCENT });
+        if u.hit([x, y - 15.0 * s, wide, 21.0 * s], q.name) { a.pick(Some(q.owner)) }
+        y += 21.0 * s;
+    }
+    y
+}
+
 /// Cele w rogu widoku proby.
 pub fn goals(v: &View, u: &mut Ui, f: R) {
     let Some(run) = &v.run else { return };
