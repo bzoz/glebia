@@ -1,7 +1,7 @@
 //! Zamowienia: cele, budzet, medale i postep gracza. Czesc 5 z docs/projekt.md.
 //! Cele czyta sie z samej proby (`Trial`), wiec wynik nie zalezy od tego, jak czesto ekran pyta.
 
-use super::{boat::{Owner, Sheet}, shot::{eject, Wave}, trial::*, *};
+use super::{boat::{Owner, Sheet}, rocket::RocketSheet, shot::{eject, Wave}, trial::*, *};
 use crate::ui::num;
 
 /// Ile metrow moze zabraknac do glebokosci z celu. Automat dochodzi do zadanej glebokosci powoli,
@@ -487,7 +487,44 @@ impl Need {
 #[derive(Clone, Debug)]
 pub struct Want { pub name: &'static str, pub value: String, pub ok: bool, pub owner: Owner }
 
+/// Najtansza zmiana rakiety, z ktora doleci na `km`, a gdy zadna nie wystarczy, to ta, z ktora doleci najdalej.
+fn farther(p: &Rocket, km: f64) -> Option<String> {
+    let mut all: Vec<(String, RocketSheet)> = [Fuel::Liquid1, Fuel::Liquid2, Fuel::Solid1, Fuel::Solid2, Fuel::Solid3].into_iter().filter(|f| p.stages.iter().any(|s| s.fuel != *f)).map(|f| {
+        let mut q = p.clone();
+        for s in &mut q.stages { s.fuel = f }
+        (format!("Z paliwem {}", f.name()), q.sheet())
+    }).collect();
+    if p.stages.len() < 3 { if let Some(s) = p.stages.last().copied() {
+        let mut q = p.clone();
+        q.stages.push(Stage { length: s.length / 2.0, ..s });
+        all.push(("Z kolejnym członem".into(), q.sheet()));
+    } }
+    let now = p.sheet().range;
+    all.retain(|q| q.1.lift >= 1.3 && q.1.range > 1.1 * now);
+    let best = all.iter().filter(|q| q.1.range >= km).min_by(|a, b| a.1.price.total_cmp(&b.1.price)).or(all.iter().max_by(|a, b| a.1.range.total_cmp(&b.1.range)))?;
+    Some(format!("{} rakieta doleci na {} km.", best.0, num(best.1.range, 0)))
+}
+
 impl Order {
+    /// Rada do wymagania, ktorego okret nie spelnia: przy zasiegu paliwo albo czlon, a przy cenie to, na czym oszczedzic.
+    pub fn tip(&self, w: &Want, p: &Project, s: &Sheet) -> Option<String> {
+        if w.ok { return None }
+        match w.name {
+            "Zasięg" => {
+                let km = self.goals.iter().fold(0f64, |k, g| match g.need { Need::Lift(m) | Need::Deck { km: m, .. } | Need::Range { km: m, .. } | Need::Volley { km: m, .. } | Need::Aged { km: m, .. } | Need::Hole { km: m, .. } => k.max(m), _ => k });
+                farther(&p.rocket, km)
+            }
+            "Słychać z" => {
+                let loud = p.boat.sections.iter().any(|q| matches!(q.kind, SectionKind::Reactor { kind, .. } | SectionKind::Engine { kind } if kind != Grade::Quiet));
+                Some(if loud { "Weź cichy reaktor i cichą maszynownię.".into() }
+                    else if s.free >= 2.0 { format!("Skróć kadłub: {} m pustego miejsca zwiększa opór i hałas.", num(s.free, 0)) }
+                    else { "Zmniejsz kadłub, wtedy maszyny pracują lżej i ciszej.".into() })
+            }
+            "Koszt" if s.free >= 2.0 => Some(format!("W kadłubie jest {} m pustego miejsca. Skróć go, będzie tańszy.", num(s.free, 0))),
+            "Koszt" => s.parts.iter().max_by(|a, b| a.price.total_cmp(&b.price)).map(|q| format!("Najwięcej kosztuje: {}, {} mln.", q.name, num(q.price, 0))),
+            _ => None,
+        }
+    }
     /// Czego zadanie wymaga od samego projektu. Reszta zalezy od tego, jak gracz poplynie.
     pub fn wants(&self, p: &Project, s: &Sheet) -> Vec<Want> {
         let (mut calm, mut dry, mut knots, mut count, mut km, mut load, mut ice, mut lift, mut wet) = (0f64, 0f64, 0f64, 0, 0f64, 0f64, false, false, false);
@@ -510,7 +547,8 @@ impl Order {
                 Need::Passage { km: m, within, heard } => {
                     let pace = m * 1e3 / within;
                     knots = knots.max(pace / KNOT);
-                    if heard.is_finite() { quiet = Some((pace, heard)) }
+                    // Suwak predkosci chodzi co wezel, wiec halas liczy sie przy pelnym wezle w gore.
+                    if heard.is_finite() { quiet = Some(((pace / KNOT).ceil() * KNOT, heard)) }
                 }
                 Need::Crack { .. } => ice = true,
                 Need::Hops { .. } | Need::Exit { .. } => wet = true,
@@ -542,6 +580,10 @@ impl Order {
             if from > 0.0 && t.launch != Launch::Lift {
                 let q = eject(&s.slug, from, t.pressure, 0.0, &self.sea.wave);
                 let ok = q.out && q.ignition >= 5.0;
+                // Uwaga w projekcie liczy strzaly z 20 m; glebiej kazdy bierze wiecej powietrza.
+                let one = 1.1 * (pressure(from) + t.pressure) / 100.0 * std::f64::consts::PI * s.tube[0].powi(2) / 4.0 * s.tube[1];
+                let shots = (s.air / one).floor() as usize;
+                if t.launch == Launch::Air && shots < count { add("Powietrze na strzały", of(shots as f64, count as f64, ""), false, p.boat.bilge.iter().find(|q| matches!(q.kind, DeviceKind::Air { .. })).map_or(Owner::Hull, |q| Owner::Device(q.id))) }
                 add("Wyrzut", if ok { format!("z {} m wyjdzie", num(from, 0)) } else { format!("z {} m za słaby", num(from, 0)) }, ok, tubes);
             }
         }

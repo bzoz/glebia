@@ -125,6 +125,7 @@ pub fn wants(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32, only: &[&str])
             match q.name { "Zasięg" | "Ładunek" | "Wyrzut" | "Sprawne po rejsie" => a.go(Tab::Rocket), "Koszt" => a.go(Tab::Design), _ => {} }
         }
         y += 21.0 * s;
+        if let Some(t) = ALL[i].tip(q, &a.project, &a.sheet) { y = u.p.wrap(x + 19.0 * s, y - 2.0 * s, wide - 19.0 * s, &t, 13.0 * s, u.l.sub) + 5.0 * s }
     }
     y
 }
