@@ -114,7 +114,7 @@ pub fn goals(v: &View, u: &mut Ui, f: R) {
     let Some(run) = &v.run else { return };
     let s = u.s;
     // Pod pierwszym niezrobionym celem jedno zdanie: jak idzie.
-    let first = run.goals.iter().position(|g| !g.done());
+    let first = run.first();
     let now = first.map_or("", |i| run.goals[i].text());
     let high = if now.is_empty() { 71.0 } else { 92.0 } * s;
     let (x, y) = (f[0] + 10.0 * s, f[1] + f[3] - high - 10.0 * s);

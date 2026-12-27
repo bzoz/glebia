@@ -27,6 +27,8 @@ pub struct Sea {
     /// Od ktorego do ktorego metra drogi lezy lod.
     pub strip: [f64; 2],
 }
+/// Najwiekszy kat przy starcie z windy [rad].
+pub const LEVEL: f64 = 1.5 * std::f64::consts::PI / 180.0;
 /// Tyle metrow przed koncem pasa lodu gra ostrzega, ze trzeba go przebic teraz.
 pub const THIN: f64 = 1500.0;
 /// Lod na calej drodze.
@@ -453,7 +455,8 @@ impl Trial {
         let (_, _, t) = self.project.tubes()?;
         if t.launch == Launch::Lift {
             if self.hatch() > 0.0 { return Some("Winda działa tylko na powierzchni".into()) }
-            if self.angle().abs().to_degrees() > 1.5 { return Some("Za duży przechył do startu z windy".into()) }
+            // Kolysanie nie szkodzi, bo rakieta czeka na poziom; staly przechyl nie minie sam.
+            if self.pitch.abs() > LEVEL { return Some("Za duży przechył do startu z windy".into()) }
             return None;
         }
         if t.launch == Launch::Air && self.need(t.pressure) > self.air { return Some("Za mało powietrza w butlach. Naładujesz je na powierzchni".into()) }
@@ -676,6 +679,8 @@ impl Trial {
             match self.tubes[i] {
                 TubeState::Busy { .. } if matches!(self.trouble, Some((Trouble::Lid(q), _)) if q == i) => {}
                 TubeState::Busy { left, all } if left > DT => self.tubes[i] = TubeState::Busy { left: left - DT, all },
+                // Rakieta stoi juz na pokladzie: zaloga odpala ja, gdy fala przechodzi przez poziom.
+                TubeState::Busy { .. } if tube.launch == Launch::Lift && self.hatch() <= 0.0 && self.angle().abs() > LEVEL && self.pitch.abs() <= LEVEL => {}
                 TubeState::Busy { .. } => self.launch(i, &tube, mass),
                 // Po strzalach z powierzchni zaloga zalewa puste rury przed zanurzeniem, inaczej okret bylby za lekki.
                 TubeState::Empty { water } if tube.launch != Launch::Lift && (self.hatch() > 0.0 || self.orders.depth > 0.0) => {
@@ -708,7 +713,7 @@ impl Trial {
             f.phase = Phase::Burn { t: 0.0 };
             if self.hatch() > 0.0 { f.phase = Phase::Done(Fate::Sank) }
             self.tubes[i] = TubeState::Empty { water: 0.0 };
-            if f.tilt.abs() > 1.5f64.to_radians() { f.spin = f.tilt.signum() * 0.35 }
+            if f.tilt.abs() > LEVEL { f.spin = f.tilt.signum() * 0.35 }
             self.say(if f.phase == Phase::Done(Fate::Sank) { Event::Ended(i, Fate::Sank) } else { Event::Ignited(i) });
             self.flights.push(f);
             return;

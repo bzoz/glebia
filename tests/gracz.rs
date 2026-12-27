@@ -1,0 +1,80 @@
+//! Gracz, ktory klika tylko to, co podsuwa ekran, i slucha rad gry, zalicza kazde zadanie gotowym okretem.
+use glebia::{app::*, model::{order::*, report::*, *}, ui::Input};
+
+const SIZE: [f32; 2] = [1920.0, 1080.0];
+struct Player { a: App, log: Vec<String> }
+impl Player {
+    fn frame(&mut self, i: &Input, dt: f32) { self.a.frame(i, SIZE[0], SIZE[1], dt); }
+    fn find(&self, name: &str) -> Option<String> { self.a.marks.iter().map(|m| &m.1).find(|m| m.starts_with(name)).cloned() }
+    fn click(&mut self, name: &str) {
+        let r = self.a.marks.iter().find(|m| m.1 == name).unwrap().0;
+        let mut i = Input { mouse: [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0], left: true, pressed: true, ..Default::default() };
+        self.log.push(format!("{:.0} s {name}", self.a.trial.as_ref().unwrap().t.time));
+        self.frame(&i, 0.001);
+        (i.left, i.pressed, i.released) = (false, false, true);
+        self.frame(&i, 0.001);
+        self.frame(&Input::default(), 0.001);
+    }
+    /// Zwykle klatki gry, bo ekran sam laduje makiety i konczy szasowanie.
+    fn wait(&mut self, secs: f32) { for _ in 0..(secs * 10.0) as usize { self.frame(&Input::default(), 0.1) } }
+    /// Predkosc z tresci celu albo z rady na ekranie.
+    fn speed(&mut self, need: Need, steady: bool) {
+        let t = &mut self.a.trial.as_mut().unwrap().t;
+        let kn = match need {
+            Need::Proof { knots, .. } => knots,
+            Need::Passage { km, within, .. } => (km * 1e3 / within / KNOT).ceil(),
+            Need::Crack { .. } if t.x < t.sea.strip[0] + 500.0 && t.sea.strip[0] > 0.0 => 9.0,
+            Need::Volley { .. } if steady || t.sea.ice > 0.0 => 4.0,
+            _ => 0.0,
+        };
+        t.orders.speed = (kn * KNOT).min(t.sheet.speed);
+    }
+}
+fn play(id: &str) {
+    let i = ALL.iter().position(|o| o.id == id).unwrap();
+    let o = &ALL[i];
+    let mut p = Player { a: App::new(), log: vec![] };
+    p.a.open(o.starter());
+    p.a.take(Some(i));
+    p.a.go(Tab::Trial);
+    p.frame(&Input::default(), 0.001);
+    let steady = o.goals.iter().any(|g| matches!(g.need, Need::Steady { .. }));
+    for _ in 0..400 {
+        let v = p.a.trial.as_ref().unwrap();
+        let run = v.run.as_ref().unwrap();
+        let Some(g) = run.goals.iter().position(|g| !g.done()) else { break };
+        let need = o.goals[g].need;
+        p.speed(need, steady);
+        let t = &p.a.trial.as_ref().unwrap().t;
+        assert!(t.crushed.is_none(), "{id}: okret stracony\n{}", p.log.join("\n"));
+        let shoot = matches!(need, Need::Lift(_) | Need::Hops { .. } | Need::Exit { .. } | Need::Range { .. } | Need::Pair { .. } | Need::Deck { .. } | Need::Volley { .. } | Need::Aged { .. } | Need::Hole { .. });
+        let (safe, slow, stuck, deep) = (t.warning().is_none(), (t.v - t.orders.speed).abs() < 0.3, t.stuck, t.orders.depth);
+        let quick = p.find("Pokrywa na ").or(p.find("Zejdź na ")).or(p.find("Wynurz się")).filter(|q| !(q == "Wynurz się" && deep <= 0.0));
+        // Przycisk bez celu proponuje cokolwiek, wiec gracz idzie za nim tylko wtedy, gdy zadanie ma jeszcze glebokosc do osiagniecia.
+        let next = if stuck && p.find("Szasuj balast").is_some() { p.find("Szasuj balast") }
+            else if p.find("Przewiń do celu").is_some() { p.find("Przewiń do celu") }
+            else if matches!(need, Need::Voyage { .. }) && p.find("Rejs ").is_some() { p.find("Rejs ") }
+            else if quick.is_some() && !matches!(need, Need::Passage { .. }) { quick }
+            else if matches!(need, Need::Passage { .. }) && deep <= 0.0 { quick }
+            else if !shoot && p.find("Przewiń rejs").is_some() { p.find("Przewiń rejs") }
+            else if shoot && safe && slow { p.find("Cała salwa").or(p.find("Odpal ")) }
+            else { None };
+        match next { Some(n) => { p.click(&n); p.wait(2.0) } None => p.wait(10.0) }
+    }
+    let v = p.a.trial.as_ref().unwrap();
+    let r = v.run.as_ref().unwrap();
+    assert!(r.medals(&v.t).passed, "{id}: {:?}\n{}\n{}", r.goals, Report::of(&v.t, Some(r)).text(), p.log.join("\n"));
+    println!("{id}: {} klikniec, {:.0} min\n  {}", p.log.len(), v.t.time / 60.0, p.log.join("\n  "));
+}
+#[test] fn zanurzenie() { play("zanurzenie") }
+#[test] fn kiosk() { play("kiosk") }
+#[test] fn korek() { play("korek") }
+#[test] fn fala() { play("fala") }
+#[test] fn cisza() { play("cisza") }
+#[test] fn osiem() { play("osiem") }
+#[test] fn rejs() { play("rejs") }
+#[test] fn szesnascie() { play("szesnascie") }
+#[test] fn lod() { play("lod") }
+#[test] fn daleko() { play("daleko") }
+#[test] fn olbrzym() { play("olbrzym") }
+#[test] fn mistrz() { play("mistrz") }

@@ -434,6 +434,7 @@ impl Need {
                 if off > drift { return doing(0.0, format!("głębokość zmieniła się o {} m, wolno {}", num(off, 1), num(drift, 0))) }
                 if q.last - q.first > within { return doing(0.0, format!("salwa trwa już {} s, wolno {}", num(q.last - q.first, 0), num(within, 0))) }
                 if q.shots >= count && t.time - q.last >= SETTLE { return State::Done }
+                if q.shots >= count { return doing(0.9, format!("utrzymaj głębokość jeszcze {} s", num((SETTLE - t.time + q.last).max(1.0), 0))) }
                 doing(0.9 * q.shots as f64 / count as f64, format!("{} z {count}, pochylenie {}°, głębokość ±{} m", q.shots.min(count), num(deg, 1), num(off, 1)))
             }
             Need::Voyage { days } => if t.days >= days { State::Done } else if t.days > 0.0 { doing(t.days / days, format!("{} dni z {}", num(t.days, 0), num(days, 0))) } else { State::Todo },
@@ -651,6 +652,11 @@ impl Medals {
 #[derive(Clone, Debug)]
 pub struct Run { pub order: &'static Order, pub goals: [State; 3], pub feat: State }
 impl Run {
+    /// Cel, o ktorym teraz mowic: najpierw ten, ktory po salwie odlicza minute spokoju, potem pierwszy niezrobiony.
+    pub fn first(&self) -> Option<usize> {
+        let calm = |i: &usize| !self.goals[*i].done() && self.goals[*i].share() >= 0.9 && matches!(self.order.goals[*i].need, Need::Steady { .. });
+        (0..self.goals.len()).find(calm).or(self.goals.iter().position(|g| !g.done()))
+    }
     pub fn new(order: &'static Order) -> Run { Run { order, goals: [State::Todo, State::Todo, State::Todo], feat: State::Todo } }
     /// Wolac w kazdej klatce po `Trial::step`.
     pub fn update(&mut self, t: &Trial) {

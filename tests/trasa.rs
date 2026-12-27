@@ -101,12 +101,12 @@ fn hole() -> Play {
     let mut p = Play::new("lod");
     p.set(0.0, 0.0);
     p.go(900.0, |t| t.stuck);
-    assert!(!p.has("Pokrywa na 25 m") && p.has("Zejdź na 50 m"));
+    assert!(!p.has("Pokrywa na 25 m") && !p.has("Zejdź na 50 m"));
     p.t().orders.blow = true;
     assert!(p.go(900.0, |t| t.surfaced() && t.flooded() < 0.02));
     p.t().orders.blow = false;
     p.go(60.0, |_| false);
-    assert!(!p.has("Pokrywa na 25 m") && p.has("Zejdź na 50 m"));
+    assert!(!p.has("Pokrywa na 25 m") && !p.has("Zejdź na 50 m"));
     p
 }
 #[test]
@@ -166,4 +166,19 @@ fn z_przerebla_na_krawedzi_da_sie_wyplynac() {
         assert_eq!(t.x > x + 1000.0, free, "{x}: {}", t.x);
         assert_eq!(t.seen(Event::Edge), !free);
     }
+}
+/// Kto zaczyna od salwy, przez minute po niej ma zostac na miejscu: gra nie wysyla go do innego celu.
+#[test]
+fn po_salwie_przycisk_nie_psuje_spokoju() {
+    let mut p = Play::new("osiem");
+    p.t().submerge(30.0);
+    p.set(30.0, 4.0);
+    p.go(200.0, |_| false);
+    p.t().salvo();
+    assert!(p.go(900.0, |t| t.swing.shots == 8));
+    p.go(20.0, |_| false);
+    assert!(!p.goal(2).done() && p.goal(2).text().contains("utrzymaj"), "{:?}", p.goal(2));
+    assert!(!p.has("Zejdź na 200 m") && !p.has("Wynurz się"));
+    p.go(60.0, |_| false);
+    assert!(p.goal(2).done() && p.has("Zejdź na 200 m"));
 }

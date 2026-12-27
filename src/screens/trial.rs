@@ -93,8 +93,8 @@ impl View {
         let t = &self.t;
         let done = self.run.as_ref().is_some_and(|r| r.medals(t).passed);
         let news = t.events[self.told.min(t.events.len())..].iter().any(|e| match e.1 { Event::Crushed(_) => true, Event::Ended(_, f) => !t.dummy && f != Fate::Flew || t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. } | TubeState::Dead)) && !t.dummy, _ => false });
-        // Po salwie zostal jeszcze sam powrot pod lod.
-        let news = news && !(t.crushed.is_none() && self.run.as_ref().is_some_and(|r| !r.done() && r.goals.iter().zip(&r.order.goals).all(|(s, g)| s.done() || matches!(g.need, Need::Under { .. }))));
+        // Po salwie zostal jeszcze sam powrot pod lod albo minuta spokoju: to nie jest porazka.
+        let news = news && !(t.crushed.is_none() && self.run.as_ref().is_some_and(|r| !r.done() && r.goals.iter().zip(&r.order.goals).all(|(s, g)| s.done() || matches!(g.need, Need::Under { .. }) || matches!(g.need, Need::Steady { .. }) && s.share() >= 0.9)));
         // Karta czeka, az zgniecie ostatni przedzial.
         let wait = t.crushed.map_or(1.5, |c| 4.0 + ruin(c.max(t.sheet.rooms.len().saturating_sub(c + 1))) as f32);
         if self.card.is_none() && self.quiet > wait && (news || done && !self.won) {
@@ -125,21 +125,22 @@ impl View {
     /// Glebokosc najblizszego niezrobionego celu; `true`, gdy chodzi o pokrywe.
     fn next_depth(&self) -> Option<(f64, bool)> {
         let r = self.run.as_ref()?;
-        r.goals.iter().zip(&r.order.goals).filter(|q| !q.0.done()).find_map(|(_, g)| match g.need {
+        let from = r.first()?;
+        r.goals.iter().zip(&r.order.goals).skip(from).filter(|q| !q.0.done()).find_map(|(_, g)| match g.need {
             Need::Deep(m) | Need::Under { depth: m, .. } | Need::Proof { depth: m, .. } => Some((m, false)),
             // Lod jeszcze daleko albo juz za rufa: wynurzenie nic nie da, a przerywa cichy odcinek.
             Need::Crack { .. } if !(self.t.sea.strip[0]..=self.t.sea.strip[1]).contains(&self.t.x) => None,
             Need::Back(_) | Need::Dry(_) | Need::Lift(_) | Need::Deck { .. } | Need::Crack { .. } | Need::Hole { .. } => Some((0.0, false)),
             // W rejs wyplywa sie juz na glebokosci, z ktorej padnie strzal.
             Need::Voyage { .. } => r.order.goals.iter().find_map(|g| if let Need::Aged { hatch, .. } = g.need { Some((hatch, true)) } else { None }),
+            // Po salwie okret ma jeszcze chwile zostac tam, skad strzelal.
+            Need::Steady { .. } => r.order.goals.iter().find_map(|g| if let Need::Volley { hatch, .. } = g.need { Some((hatch, true)) } else { None }),
             Need::Aged { hatch, .. } | Need::Exit { hatch } | Need::Range { hatch, .. } | Need::Pair { hatch, .. } | Need::Volley { hatch, .. } => Some((hatch, true)),
             _ => None,
         })
     }
     /// Ile jest niezrobionych celow, ktore wymagaja dlugiego rejsu, i czy okret wlasnie plynie.
     fn legs(&self) -> usize { self.run.as_ref().map_or(0, |r| r.goals.iter().chain([&r.feat]).zip(r.order.goals.iter().chain([&r.order.feat])).filter(|(s, g)| !s.done() && matches!(g.need, Need::Passage { .. })).count()) + (self.t.sea.strip != WIDE && self.t.x < self.t.sea.strip[1] + 400.0) as usize }
-    /// Dokad zejsc z powierzchni, gdy najblizszy cel jest wlasnie na niej.
-    fn below(&self) -> Option<f64> { self.run.as_ref()?.order.goals.iter().find_map(|g| if let Need::Under { depth, .. } = g.need { Some(depth) } else { None }) }
     fn cruise(&self) -> bool { self.there() && !self.t.surfaced() && self.t.v > 0.8 * self.t.orders.speed && self.t.v > KNOT && self.legs() > 0 }
     /// Ile dni trwa rejs w tym zadaniu i czy mozna teraz w niego wyplynac.
     fn voyage(&self) -> Option<(f64, bool)> {
@@ -406,12 +407,17 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
     y += 40.0 * s;
     let r = [10.0 * s, y, 205.0 * s, 34.0 * s];
     // Szybki przycisk prowadzi do najblizszego celu z zadania, a bez niego na zmiane w dol i w gore.
+    // Gdy glebokosc z celu jest juz ustawiona, nie proponuje innej, bo wyprowadzalby gracza z dobrego miejsca.
     let hatch = |m: f64| (format!("Pokrywa na {} m", num(m, 0)), m + v.t.sheet.outer / 2.0 + v.t.sheet.hump);
     let up = || ("Wynurz się".to_string(), 0.0);
-    let (name, d) = v.next_depth().map(|(m, lid)| if m <= 0.0 { up() } else if lid { hatch(m) } else { (format!("Zejdź na {} m", num(m, 0)), m) })
-        .filter(|q| (q.1 - v.aim_depth).abs() > 0.5)
-        .unwrap_or_else(|| if v.aim_depth > 0.0 { up() } else if let Some(m) = v.below() { (format!("Zejdź na {} m", num(m, 0)), m) } else { hatch(25.0) });
-    if u.button(r, &name, false) { v.aim_depth = d }
+    let goal = v.next_depth().map(|(m, lid)| if m <= 0.0 { up() } else if lid { hatch(m) } else { (format!("Zejdź na {} m", num(m, 0)), m) });
+    if goal.as_ref().is_some_and(|q| (q.1 - v.aim_depth).abs() <= 0.5) {
+        u.p.frame(r[0], r[1], r[2], r[3], 5.0 * s, 1.0 * s, alpha(u.l.edge, 0.4));
+        u.p.center(112.0 * s, r[1] + 22.0 * s, "Głębokość ustawiona", 14.0 * s, Regular, alpha(u.l.sub, 0.5));
+    } else {
+        let (name, d) = goal.unwrap_or_else(|| if v.aim_depth > 0.0 { up() } else { hatch(25.0) });
+        if u.button(r, &name, false) { v.aim_depth = d }
+    }
     y += 40.0 * s;
     if v.dull() { if u.button([10.0 * s, y, 205.0 * s, 34.0 * s], if v.cruise() { "Przewiń rejs" } else { "Przewiń do celu" }, false) || u.i.key(Key::F) { v.skip() } } else { u.p.frame(10.0 * s, y, 205.0 * s, 34.0 * s, 5.0 * s, 1.0 * s, alpha(u.l.edge, 0.4)); u.p.center(112.0 * s, y + 22.0 * s, "Przewiń do celu", 14.0 * s, Regular, alpha(u.l.sub, 0.5)) }
     y += 42.0 * s;
