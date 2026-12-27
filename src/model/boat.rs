@@ -228,6 +228,14 @@ impl Sheet {
             power, speed, crew: crew as u32, rocket, slug, tubes, tube: [dw, lw], after, comp, trim_rate, trim_most, air, price, notes,
         }
     }
+    /// Czy okret jest niewywazony, a sam olow to naprawi. Ten sam rachunek co `Project::balance`, bez liczenia calego okretu.
+    pub fn uneven(&self, p: &Project) -> bool {
+        if (self.mass - self.lift).abs() <= 2.0 && self.trim.abs() <= 1f64.to_radians() { return false }
+        let (mut mass, mut turn) = (self.mass, self.mass * self.x);
+        for q in &p.boat.bilge { if let DeviceKind::Lead { mass: m } = q.kind { mass -= m; turn -= m * q.x } }
+        let lead = self.lift - mass;
+        lead > 0.0 && (turn / lead).abs() <= p.boat.hull.length * 0.47
+    }
     pub fn blocked(&self) -> bool { self.notes.iter().any(|n| n.block) }
     pub fn part(&self, o: Owner) -> Option<&Part> { self.parts.iter().find(|p| p.owner == o) }
     /// Wysokosc kiosku nad kadlubem lekkim [m].

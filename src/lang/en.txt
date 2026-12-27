@@ -549,6 +549,7 @@ Wytrzymałość kadłuba => Hull strength
 bezpiecznie do {} m => safe to {} m
 pęka: {} m => crushed: {} m
 Zadanie wymaga więcej, niż ten okręt ma. Stuknij Popraw: żółte wiersze w projekcie pokażą, czego brakuje. => The mission needs more than this boat has. Tap Fix: the yellow rows in the design show what is missing.
+Ołów to wyrówna: stuknij Równoważ ołowiem. => Lead will level it: tap Balance with lead.
 Wymagania zadania => Mission needs
 Bez trzasków do => No creaking to
 Bez przecieku do => No leaks to

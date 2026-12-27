@@ -113,3 +113,22 @@ fn wymaganie_prowadzi_do_suwaka() {
     tap(&mut p, "Koszt");
     assert!(p.a.tab == Tab::Design && p.find("Moc cieplna").is_some());
 }
+/// Podpowiedz o olowiu pojawia sie dokladnie wtedy, gdy olow naprawde wyrownuje okret.
+#[test]
+fn olow_podpowiadany_gdy_pomoze() {
+    let (mut yes, mut no) = (0, 0);
+    for start in [Project::first(), Project::under(), Project::sixteen()] {
+        assert!(!start.sheet().uneven(&start));
+        for length in [-15.0, -5.0, 5.0, 20.0] { for plate in [0.0, 0.008, 0.03] {
+            let mut p = start.clone();
+            p.boat.hull.length += length;
+            p.boat.hull.plate += plate;
+            let hint = p.sheet().uneven(&p);
+            let mut q = p.clone();
+            assert_eq!(hint, q.balance().is_ok(), "{length} m, {plate} m");
+            if hint { yes += 1; assert!(!q.sheet().uneven(&q)) } else { no += 1 }
+        } }
+    }
+    println!("pomoze {yes}, nie pomoze {no}");
+    assert!(yes > 5 && no > 5);
+}

@@ -261,7 +261,8 @@ fn left(a: &mut App, u: &mut Ui, b: R) {
     }
     u.pane_end(0, b, 102.0, y + 6.0 * s);
     let r = [10.0 * s, h - 92.0 * s, 205.0 * s, 34.0 * s];
-    if u.button(r, "Równoważ ołowiem", false) {
+    let need = a.lesson.is_none() && a.sheet.uneven(&a.project);
+    if u.button(r, "Równoważ ołowiem", need) {
         let done = a.project.balance();
         a.refresh();
         a.say(match done { Ok(()) => "Okręt wisi w wodzie poziomo i nic nie waży.".to_string(), Err(e) => e });
@@ -311,6 +312,7 @@ fn right(a: &mut App, u: &mut Ui, b: R) {
         if u.hit([x, from - 14.0 * s, wide, y - from], &n.text) { a.pick(Some(n.owner)) }
         y += 4.0 * s;
     }
+    if a.lesson.is_none() && sh.uneven(&a.project) { y = u.p.wrap(x + 19.0 * s, y, wide - 19.0 * s, "Ołów to wyrówna: stuknij Równoważ ołowiem.", 13.5 * s, u.l.sub) + 4.0 * s }
     // Zadanie: co z niego zalezy od projektu. Stukniecie prowadzi do czesci, ktora to zmienia.
     // Bez zadania nic sie nie przesuwa: w samouczku na telefonie suwaki ledwo mieszcza sie na ekranie.
     let top = y + 12.0 * s;
