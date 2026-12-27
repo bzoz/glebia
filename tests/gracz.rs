@@ -1,6 +1,8 @@
 //! Gracz, ktory klika tylko to, co podsuwa ekran, i slucha rad gry, zalicza kazde zadanie gotowym okretem.
 use glebia::{app::*, model::{order::*, report::*, *}, ui::Input};
 
+// Predkosc w czasie salwy, ktora poradzil raport.
+thread_local! { static KNOTS: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) }; }
 const SIZE: [f32; 2] = [1920.0, 1080.0];
 struct Player { a: App, log: Vec<String> }
 impl Player {
@@ -24,6 +26,7 @@ impl Player {
             Need::Proof { knots, .. } => knots,
             Need::Passage { km, within, .. } => (km * 1e3 / within / KNOT).ceil(),
             Need::Crack { .. } if t.x < t.sea.strip[0] + 500.0 && t.sea.strip[0] > 0.0 => 9.0,
+            Need::Volley { .. } | Need::Steady { .. } | Need::Aged { .. } if KNOTS.with(|k| k.get()).is_some() => KNOTS.with(|k| k.get()).unwrap(),
             Need::Volley { .. } if steady || t.sea.ice > 0.0 => 4.0,
             _ => 0.0,
         };
@@ -158,6 +161,7 @@ fn build(o: &Order) -> (Project, Vec<String>) {
         else if what == "Prędkość" || what == "Słychać z" { let quiet = what == "Słychać z"; for q in &mut p.boat.sections { match &mut q.kind { SectionKind::Reactor { kind, heat } => if quiet { *kind = Grade::Quiet } else { *heat += 10.0 }, SectionKind::Engine { kind } if quiet => *kind = Grade::Quiet, _ => {} } } if quiet && log.iter().filter(|l| *l == "Słychać z").count() > 6 { break } }
         else if what == "Kiosk do lodu" { p.boat.sail_ice = true }
         else if what.starts_with("Sprawne") { for q in &mut p.rocket.stages { q.fuel = Fuel::Solid1 } }
+        else if what.starts_with("Każdy strzał") { for q in &mut p.boat.bilge { if let DeviceKind::Compensation { pump, .. } = &mut q.kind { *pump += 0.05 } } }
         else if what.contains("Poszerz") { p.boat.hull.diameter += 0.5 }
         else if what.starts_with("Silnik") { for q in &mut p.rocket.stages { q.burn -= 2.0 } }
         else if what.starts_with("Wyrzut za") { for q in &mut p.boat.sections { if let SectionKind::Tubes { tube, .. } = &mut q.kind { tube.pressure -= 25.0 } } }
@@ -167,14 +171,29 @@ fn build(o: &Order) -> (Project, Vec<String>) {
     }
     (p, log)
 }
+/// Plynie, a gdy raport radzi inna predkosc, probuje jeszcze raz. Oddaje liczbe podejsc.
+fn obey(id: &str, p: &Project) -> usize {
+    KNOTS.with(|k| k.set(None));
+    for n in 1..5 {
+        let q = p.clone();
+        let Err(e) = std::panic::catch_unwind(move || sail(id, q)) else { return n };
+        let why = e.downcast_ref::<String>().cloned().unwrap_or_default();
+        let old = KNOTS.with(|k| k.get());
+        let new = if why.contains("Płyń 4 w.") { 4.0 } else if why.contains("Płyń o 2 w. szybciej") { old.unwrap_or(4.0) + 2.0 } else { panic!("{why}") };
+        assert!(old != Some(new), "rada nie pomogla: {why}");
+        KNOTS.with(|k| k.set(Some(new)));
+    }
+    panic!("{id}: cztery podejscia to za malo")
+}
 #[test]
 fn budowa_z_samych_podpowiedzi() {
-    // Reszta zadan wymaga wiecej wyczucia niz podnoszenie jednego suwaka: lzejszego paliwa, tanszej stali, spokojniejszej salwy.
-    for id in ["zanurzenie", "kiosk", "korek", "fala", "cisza", "lod"] {
+    // Reszta zadan wymaga wiecej wyczucia niz podnoszenie jednego suwaka: lzejszego paliwa, tanszej stali, ciszy.
+    for id in ["zanurzenie", "kiosk", "korek", "fala", "cisza", "lod", "osiem", "rejs"] {
         let o = ALL.iter().find(|o| o.id == id).unwrap();
         let (p, log) = build(o);
         let s = p.sheet();
         assert!(s.notes.is_empty() && o.wants(&p, &s).iter().all(|w| w.ok), "{id}: {log:?}");
-        sail(id, p);
+        let tries = obey(id, &p);
+        println!("{id}: podejsc {tries}");
     }
 }

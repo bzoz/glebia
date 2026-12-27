@@ -85,6 +85,9 @@ pub fn cavitation(p: Propeller, depth: f64) -> f64 {
 /// Z ilu metrow slychac dzwiek tej glosnosci [dB].
 pub fn heard(level: f64) -> f64 { 10f64.powf((level - 70.0) / 20.0) }
 
+/// Ile musi dawac pompa kompensacji [t/s], zeby z zapasem nadazyc za salwa.
+pub fn pump_need(after: f64, gap: f64) -> f64 { 1.15 * after.abs() / gap.max(1.0) }
+
 impl Sheet {
     pub fn of(p: &Project) -> Sheet {
         let b = &p.boat;
@@ -213,6 +216,9 @@ impl Sheet {
         }
         if let Some(t) = tube {
             if after * n > comp.water + 10.0 { note(false, tubes_id, format!("Po salwie okręt będzie o {} t cięższy, a zbiornik kompensacyjny odda najwyżej {} t.", crate::ui::num(after * n, 0), crate::ui::num(comp.water, 0))) }
+            // Kazdy strzal doklada wody, a pompa ma ja oddac przed nastepnym.
+            let rate = pump_need(after, p.salvo.gap);
+            if n > 2.0 && t.launch != Launch::Lift && rate > comp.pump { note(false, tubes_id, format!("Każdy strzał zmienia ciężar okrętu o {} t. Przy odstępie {} s pompa kompensacji musi dawać {} t/s, a daje {}.", crate::ui::num(after.abs(), 1), crate::ui::num(p.salvo.gap, 0), crate::ui::num((rate * 20.0).ceil() / 20.0, 2), crate::ui::num(comp.pump, 2))) }
             if t.launch == Launch::Air {
                 let one = (pressure(20.0) + t.pressure) / 100.0 * PI * dw * dw / 4.0 * lw;
                 if one * n > air { note(false, tubes_id, format!("Powietrza starczy na {} z {}.", crate::ui::num((air / one).floor(), 0), crate::ui::plural(n as i64, "strzału", "strzałów", "strzałów"))) }

@@ -67,6 +67,11 @@ pub struct Report {
 struct Why { cause: Cause, why: String, hint: String, owner: Option<Owner> }
 fn why(cause: Cause, owner: Option<Owner>, why: impl Into<String>, hint: impl Into<String>) -> Why { Why { cause, owner, why: why.into(), hint: hint.into() } }
 
+/// Co zrobic, zeby okret trzymal glebokosc w czasie salwy: pompa, gdy nie nadaza, a poza tym stery.
+fn hold(t: &Trial, v: f64) -> &'static str {
+    let slow = boat::pump_need(t.sheet.after, t.project.salvo.gap) > t.sheet.comp.pump;
+    if slow { "Wydłuż odstęp albo daj mocniejszą pompę kompensacji." } else if v < 1.9 { "Płyń 4 w. lub szybciej, wtedy pomagają stery." } else { "Płyń o 2 w. szybciej, wtedy pomagają stery." }
+}
 fn m(v: f64) -> String { format!("{} m", num(v, 0)) }
 fn mpa(kpa: f64) -> String { format!("{} MPa", num(kpa / 1e3, 2)) }
 fn down(v: f64, step: f64) -> f64 { (v / step + 1e-6).floor() * step }
@@ -252,7 +257,7 @@ fn shot(t: &Trial, f: &Flight) -> Why {
         // Wczesniejsze strzaly z tej samej salwy wyszly, a ten nie, bo okret opadl: winna jest glebokosc, nie wyrzut.
         if let Some(q) = t.flights.iter().find(|q| q.time < f.time && f.time - q.time < 900.0 && good(q) && f.hatch - q.hatch > 3.0 && (f.hatch - q.hatch > 20.0 || at(q.hatch))) {
             return why(Cause::Weak, device(t, |k| matches!(k, DeviceKind::Compensation { .. })), format!("W czasie salwy okręt opadł o {}, a z {deep} rakieta nie daje rady wylecieć.", m(f.hatch - q.hatch)),
-                if f.speed < 2.0 { "Płyń 4 w. lub szybciej, wtedy pomagają stery. Możesz też wydłużyć odstęp." } else { "Wydłuż odstęp albo daj mocniejszą pompę kompensacji." });
+                hold(t, f.speed));
         }
         let hint = match (more, less) {
             (Some(p), Some(h)) => format!("Podnieś nadciśnienie do {} albo podejdź na {}.", mpa(p), m(h)),
@@ -345,7 +350,7 @@ fn lack(t: &Trial, need: Need) -> Why {
             if deg > pitch { return w(None, format!("W czasie salwy okręt pochylił się o {}°, a wolno o {}°.", num(deg, 1), num(pitch, if pitch < 1.0 { 1 } else { 0 })), "Zmień kolejność strzałów albo wydłuż odstęp.".into()) }
             if off > drift {
                 let comp = device(t, |k| matches!(k, DeviceKind::Compensation { .. }));
-                return w(comp, format!("W czasie salwy głębokość zmieniła się o {} m, a wolno o {}.", num(up(off, 0.1), 1), num(drift, 0)), if t.v < 2.0 { "Płyń 4 w. lub szybciej, wtedy pomagają stery. Możesz też wydłużyć odstęp.".into() } else if q.low - q.depth >= off { "Wydłuż odstęp albo daj mocniejszą pompę kompensacji.".into() } else { "Płyń odrobinę szybciej, wtedy pomagają stery.".into() });
+                return w(comp, format!("W czasie salwy głębokość zmieniła się o {} m, a wolno o {}.", num(up(off, 0.1), 1), num(drift, 0)), hold(t, t.v).into());
             }
             if q.last - q.first > within { return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(q.last - q.first, 0), num(within, 0)), "Ustaw krótszy odstęp.".into()) }
             w(None, format!("Salwa miała {} z {count} strzałów.", q.shots.min(count)), if q.shots < count { "Odpal wszystkie rakiety jedną salwą.".into() } else { format!("Poczekaj {} s, aż okręt się uspokoi.", num(SETTLE, 0)) })
