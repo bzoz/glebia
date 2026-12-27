@@ -266,7 +266,7 @@ fn left(a: &mut App, u: &mut Ui, b: R) {
         a.refresh();
         a.say(match done { Ok(()) => "Okręt wisi w wodzie poziomo i nic nie waży.".to_string(), Err(e) => e });
     }
-    for (i, (n, p)) in [("Mały", Project::first as fn() -> Project), ("Spod fali", Project::under), ("Duży", Project::sixteen)].into_iter().enumerate() {
+    for (i, (n, p)) in [("Mały", Project::first as fn() -> Project), ("Średni", Project::under), ("Duży", Project::sixteen)].into_iter().enumerate() {
         if u.button([(10.0 + 69.0 * i as f32) * s, h - 50.0 * s, 66.0 * s, 32.0 * s], n, false) { a.open(p()) }
     }
 }

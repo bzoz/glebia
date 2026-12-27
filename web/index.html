@@ -18,6 +18,21 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 </head>
 <body>
 <div id="stan">Wczytuję…</div>
+<script>
+// Jezyk: wybor gracza, a bez niego jezyk przegladarki. Pamiec bywa wylaczona.
+{
+  let saved = null;
+  try { saved = localStorage.getItem('glebia-jezyk'); } catch (e) {}
+  const show = en => {
+    document.documentElement.lang = en ? 'en' : 'pl';
+    document.querySelector('meta[name=description]').content = en ? 'Głębia: design a submarine, dive it and launch a missile from under water.' : 'Głębia: zaprojektuj okręt podwodny, zanurz go i wystrzel rakietę spod wody.';
+  };
+  show(saved ? saved === 'en' : !/^pl\b/i.test(navigator.language || 'pl'));
+  window.angielski = () => document.documentElement.lang === 'en';
+  window.mow = en => { show(en); try { localStorage.setItem('glebia-jezyk', en ? 'en' : 'pl'); } catch (e) {} };
+  if (window.angielski()) document.getElementById('stan').textContent = 'Loading…';
+}
+</script>
 <script type="module">
 import init from './glebia.js';
 const box = document.getElementById('stan');
@@ -31,7 +46,7 @@ addEventListener('keydown', e => {
 addEventListener('gesturestart', e => e.preventDefault());
 // Gra wola to po pierwszej klatce albo gdy nie moze ruszyc.
 window.gotowe = () => { box.hidden = true; const c = document.querySelector('canvas'); if (c) { c.tabIndex = 0; c.focus(); } };
-window.blad = t => { box.textContent = 'Nie udało się uruchomić gry.\n\n' + t; box.hidden = false; };
+window.blad = t => { box.textContent = (window.angielski() ? 'The game could not start.' : 'Nie udało się uruchomić gry.') + '\n\n' + t; box.hidden = false; };
 // Przegladarka miewa chwilowa odmowe WebGPU, zwykle gdy jej proces graficzny dopiero wstaje. Bez ponawiania
 // gra na cala sesje zostalaby ze schematem. Odpowiedz pusta to zwykle brak obslugi, wiec probujemy tylko raz wiecej.
 if (navigator.gpu && !location.search.includes('gl')) {

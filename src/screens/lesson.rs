@@ -363,8 +363,7 @@ fn place(a: &App, u: &Ui, w: f32, h: f32) -> (f32, f32, R) {
 }
 /// Liczba nie rozstaje sie z jednostka na koncu wiersza.
 fn tie(t: &str) -> String {
-    let mut digit = false;
-    t.chars().map(|c| { let q = if c == ' ' && digit { '\u{a0}' } else { c }; digit = c.is_ascii_digit(); q }).collect()
+    crate::lang::glue(t)
 }
 impl Run {
     /// Gorny brzeg karty. Na stojacym telefonie karta ustepuje okretowi: idzie na `top`, gdy tam mniej go zaslania.

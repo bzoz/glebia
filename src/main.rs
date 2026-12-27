@@ -26,6 +26,11 @@ mod page {
         pub fn gotowe();
         #[wasm_bindgen(js_namespace = window)]
         pub fn blad(t: &str);
+        /// Czy strona jest po angielsku; wybor gracza albo jezyk przegladarki.
+        #[wasm_bindgen(js_namespace = window)]
+        pub fn angielski() -> bool;
+        #[wasm_bindgen(js_namespace = window)]
+        pub fn mow(english: bool);
     }
     pub const NAME: &str = "glebia-projekt";
     pub const MEDALS: &str = "glebia-postep";
@@ -48,6 +53,9 @@ struct Shell {
     input: Input,
     fingers: Fingers,
     last: Instant,
+    /// Jezyk, o ktorym strona juz wie.
+    #[cfg(target_arch = "wasm32")]
+    english: bool,
 }
 
 impl Screen {
@@ -147,6 +155,7 @@ impl Shell {
             if let Some(t) = self.app.store_progress() { page::save(page::MEDALS, &t) }
             if let Some(t) = self.app.store_lessons() { page::save(page::LESSONS, &t) }
             if let Some(t) = self.app.store_order() { page::save(page::ORDER, t) }
+            if self.app.english() != self.english { self.english = !self.english; page::mow(self.english) }
         }
         s.window.request_redraw();
     }
@@ -228,7 +237,7 @@ fn main() {
     std::panic::set_hook(Box::new(|e| page::blad(&e.to_string())));
     let el = EventLoop::new().expect("okno");
     #[allow(unused_mut)]
-    let mut shell = Shell { window: None, ready: Default::default(), s: None, app: App::new(), input: Input::default(), fingers: Default::default(), last: Instant::now() };
+    let mut shell = Shell { window: None, ready: Default::default(), s: None, app: App::new(), input: Input::default(), fingers: Default::default(), last: Instant::now(), #[cfg(target_arch = "wasm32")] english: false };
     #[cfg(target_arch = "wasm32")]
     {
         use winit::platform::web::EventLoopExtWebSys;
@@ -237,6 +246,8 @@ fn main() {
         if let Some(t) = page::load(page::LESSONS) { shell.app.restore_lessons(&t) }
         // Dopiero po medalach, bo od nich zalezy, czy zamowienie jest otwarte.
         if let Some(t) = page::load(page::ORDER) { shell.app.restore_order(&t) }
+        shell.english = page::angielski();
+        shell.app.speak(shell.english);
         el.spawn_app(shell);
     }
     #[cfg(not(target_arch = "wasm32"))]

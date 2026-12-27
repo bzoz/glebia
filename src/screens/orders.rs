@@ -66,6 +66,9 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     let x = (w - wide) / 2.0;
     let mut y = y0 + 38.0 * s;
     u.text(x + 4.0 * s, y, "Zadania od Urzędu Prób", 21.0, Bold, u.l.text);
+    // Przycisk nazywa jezyk, na ktory przelacza.
+    let r = [x + wide - 84.0 * s, y - 23.0 * s, 84.0 * s, 32.0 * s];
+    if u.button(r, if u.p.english { "Polski" } else { "English" }, false) { u.p.english = !u.p.english }
     y = u.p.wrap(x + 4.0 * s, y + 25.0 * s, wide - 8.0 * s, "Od pierwszego zanurzenia do rejsu mistrzowskiego. Każde zadanie zaliczysz różnymi okrętami.", 14.5 * s, u.l.sub) + 6.0 * s;
     y = lessons(a, u, x, y, wide);
     for (i, o) in ALL.iter().enumerate() {

@@ -174,6 +174,10 @@ impl App {
         }
         press.draw(self.paint.as_mut().unwrap(), &f, out, under);
     }
+    pub fn speak(&mut self, english: bool) { if let Some(p) = &mut self.paint { p.english = english } }
+    pub fn english(&self) -> bool { self.paint.as_ref().is_some_and(|p| p.english) }
+    /// Napisy, ktorych nie dalo sie przetlumaczyc; dla testow.
+    pub fn untold(&self) -> Vec<String> { self.paint.as_ref().map_or(vec![], |p| p.missing.iter().cloned().collect()) }
     /// Polecenia nagrywarki i testow.
     pub fn command(&mut self, name: &str, rest: &str) {
         match name {
@@ -182,6 +186,7 @@ impl App {
             "samouczek" => lesson::start(self, rest.parse().unwrap()),
             "krok" => { let n = rest.parse().unwrap(); self.lesson.as_mut().expect("samouczek").step = n }
             "awaria" => { let v = self.trial.as_mut().expect("proba"); if rest == "pokrywa" { v.t.due = Some((Trouble::Lid(0), 0.0)) } else { v.t.strike(if rest == "stery" { Trouble::Planes } else { Trouble::Breach(0) }) } }
+            "jezyk" => self.speak(rest == "en"),
             "schemat" => self.real = false,
             "ustaw" => { let v = self.trial.as_mut().expect("proba"); let d: f64 = rest.parse().unwrap(); v.t.submerge(d); v.aim_depth = d }
             "ziarno" => self.grain = rest.parse().unwrap(),

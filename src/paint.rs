@@ -69,6 +69,11 @@ pub struct Paint {
     atlas: Vec<u8>,
     pen: (usize, usize, usize),
     dirty: bool,
+    /// Napisy po angielsku; przetlumaczone czekaja w pamieci.
+    pub english: bool,
+    said: HashMap<String, std::rc::Rc<str>>,
+    /// Napisy, ktorych tabela nie zna; dla testow.
+    pub missing: std::collections::BTreeSet<String>,
 }
 
 impl Default for Paint {
@@ -92,7 +97,18 @@ impl Paint {
             atlas: vec![0; SIDE * SIDE],
             pen: (0, 0, 0),
             dirty: true,
+            english: false,
+            said: HashMap::new(),
+            missing: Default::default(),
         }
+    }
+    fn say(&mut self, s: &str) -> std::rc::Rc<str> {
+        if let Some(t) = self.said.get(s) { return t.clone() }
+        // Liczby zmieniaja sie co klatke, wiec pamiec trzeba czasem oproznic.
+        if self.said.len() > 4000 { self.said.clear() }
+        let t: std::rc::Rc<str> = crate::lang::english(s).unwrap_or_else(|| { self.missing.insert(s.into()); s.into() }).into();
+        self.said.insert(s.into(), t.clone());
+        t
     }
 
     pub fn clear(&mut self) { self.shapes.clear(); self.cuts.clear() }
@@ -167,10 +183,16 @@ impl Paint {
     }
 
     pub fn width(&mut self, s: &str, px: f32, w: Weight) -> f32 {
+        if self.english { let t = self.say(s); self.span(&t, px, w) } else { self.span(s, px, w) }
+    }
+    fn span(&mut self, s: &str, px: f32, w: Weight) -> f32 {
         s.chars().map(|c| self.glyph(c, px.round() as u16, w).step).sum()
     }
     /// Tekst od lewej; `y` to linia pisma.
     pub fn text(&mut self, x: f32, y: f32, s: &str, px: f32, w: Weight, col: Col) -> f32 {
+        if self.english { let t = self.say(s); self.put(x, y, &t, px, w, col) } else { self.put(x, y, s, px, w, col) }
+    }
+    fn put(&mut self, x: f32, y: f32, s: &str, px: f32, w: Weight, col: Col) -> f32 {
         let (mut x, y) = (x, y.round());
         for c in s.chars() {
             let g = self.glyph(c, px.round() as u16, w);
@@ -215,18 +237,19 @@ impl Paint {
     }
     /// Tekst lamany do szerokosci; zwraca y pod ostatnim wierszem.
     pub fn wrap(&mut self, x: f32, y: f32, wide: f32, s: &str, px: f32, col: Col) -> f32 {
-        let (mut line, mut y) = (String::new(), y);
+        let t = if self.english { self.say(s) } else { s.into() };
+        let (s, mut line, mut y) = (&*t, String::new(), y);
         for word in s.split(' ') {
             let next = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            if !line.is_empty() && self.width(&next, px, Regular) > wide {
-                self.text(x, y, &line, px, Regular, col);
+            if !line.is_empty() && self.span(&next, px, Regular) > wide {
+                self.put(x, y, &line, px, Regular, col);
                 y += (px * 1.4).round();
                 line = word.to_string();
             } else {
                 line = next;
             }
         }
-        self.text(x, y, &line, px, Regular, col);
+        self.put(x, y, &line, px, Regular, col);
         y + (px * 1.4).round()
     }
 }

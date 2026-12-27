@@ -2,6 +2,7 @@
 pub mod app;
 pub mod art;
 pub mod draw;
+pub mod lang;
 pub mod model;
 pub mod paint;
 pub mod scene;

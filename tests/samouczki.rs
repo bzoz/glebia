@@ -8,9 +8,11 @@ impl Hand {
         let mut a = App::new();
         a.dpi = dpi;
         a.real = false;
+        // Przyciski nazywaja sie w srodku po polsku, a na ekranie wszystko jest po angielsku.
+        a.speak(true);
         Hand { a, i: Input { mouse: [-1.0; 2], ..Default::default() }, size }
     }
-    fn frame(&mut self) { self.a.frame(&self.i, self.size[0], self.size[1], DT); self.i.settle() }
+    fn frame(&mut self) { self.a.frame(&self.i, self.size[0], self.size[1], DT); self.i.settle(); assert_eq!(self.a.untold(), Vec::<String>::new()) }
     fn find(&self, name: &str) -> Option<R> { self.a.marks.iter().find(|m| m.1.starts_with(name)).map(|m| m.0) }
     /// Klika w ulamek szerokosci przycisku; najpierw przewija panel, jezeli trzeba.
     fn click(&mut self, name: &str, part: f32) {
