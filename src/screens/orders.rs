@@ -73,7 +73,7 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
         let inner = wide - 36.0 * s;
         let tx = x + 18.0 * s;
         let lines = if open { u.p.lines(o.brief, 14.5 * s, inner) } else { 0 };
-        let high = if open { (62.0 + 20.0 * lines as f32 + 3.0 * 25.0 + 34.0 + 34.0 + 54.0) * s } else { 58.0 * s };
+        let high = if open { (62.0 + 20.0 * lines as f32 + 3.0 * 25.0 + 34.0 + 21.0 + 34.0 + 54.0) * s } else { 58.0 * s };
         u.p.rect(x, y, wide, high, 10.0 * s, if open { u.l.back } else { u.l.deep });
         u.p.frame(x, y, wide, high, 10.0 * s, if on { 2.0 } else { 1.0 } * s, if on { ACCENT } else { u.l.edge });
         u.text(tx, y + 33.0 * s, &format!("{}. {}", i + 1, o.name), 18.0, Bold, if open { u.l.text } else { u.l.sub });
@@ -90,7 +90,10 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32) {
         }
         let price = a.progress.best(i).map_or(String::new(), |b| format!(", Twój rekord {}", num(b, 0)));
         u.p.wrap(tx, q + 2.0 * s, inner, &format!("Budżet {} mln, oszczędnie do {}{price}", num(o.budget, 0), num(o.thrifty, 0)), 13.0 * s, u.l.sub);
-        medals(u, tx, q + 30.0 * s, m);
+        let feat = format!("Popis: {}", o.feat.text);
+        let px = (13.0 * s).min(13.0 * s * inner / u.p.width(&feat, 13.0 * s, Regular).max(1.0));
+        u.p.text(tx, q + 23.0 * s, &feat, px, Regular, if m.feat { GREEN } else { u.l.sub });
+        medals(u, tx, q + 51.0 * s, m);
         let r = [tx, y + high - 50.0 * s, (inner - 8.0 * s) / 2.0, 38.0 * s];
         if u.button(r, if on { "Graj dalej" } else { "Weź gotowy okręt" }, true) {
             if !on { a.open(o.starter()) }

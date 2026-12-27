@@ -38,6 +38,10 @@ pub enum Need {
     Steady { count: usize, pitch: f64, drift: f64, within: f64 },
     /// Dowolne kolejne km pod woda w tylu sekundach, na ktorych slychac bylo okret najwyzej z tylu metrow.
     Passage { km: f64, within: f64, heard: f64 },
+    /// Tyle dni rejsu.
+    Voyage { days: f64 },
+    /// Tyle udanych strzalow po tylu dniach rejsu.
+    Aged { count: usize, days: f64, hatch: f64, km: f64 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,10 +79,10 @@ pub struct Order {
 
 /// Progi Oszczedny: najtanszy znaleziony projekt, ktory spelnia liczby celow przy najmniejszym reaktorze 30 MW, poszyciu 12 mm
 /// i zezie z gotowca, plus jedna trzecia roznicy do gotowca, w gore do 5 mln. Najtanszy i gotowiec: 151 i 188, 183 i 246 (kiosk),
-/// 152 i 187, 159 i 238, 186 i 310 (cisza), 260 i 377 (osiem), 405 i 535 (szesnascie, do 19,5 w.),
+/// 152 i 187, 159 i 238, 186 i 310 (cisza), 260 i 377 (osiem), 238 i 402 (rejs), 405 i 535 (szesnascie, do 19,5 w.),
 /// 410 i 638 (daleko).
 /// O cenie decyduje reaktor: 1 MW to ok. 1,6 mln razem z maszynownia i krotszym kadlubem.
-pub const ALL: [Order; 8] = [
+pub const ALL: [Order; 9] = [
     Order {
         id: "zanurzenie",
         name: "Pierwsze zanurzenie",
@@ -179,6 +183,23 @@ pub const ALL: [Order; 8] = [
         thrifty: 300.0,
         sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 400.0 },
         after: Some("cisza"),
+        basin: None,
+    },
+    Order {
+        id: "rejs",
+        name: "Dziewięćdziesiąt dni",
+        brief: "Okręt wypływa na trzy miesiące, a rakiety czekają w rurach. Jedno paliwo czeka spokojnie, a inne psuje rakiety, zanim przyjdzie pora na strzał.",
+        goals: [
+            Goal { text: "Płyń 20 w. na 150 m, a kadłub nie trzeszczy", need: Need::Proof { depth: 150.0, knots: 20.0 } },
+            Goal { text: "Popłyń w rejs na 90 dni", need: Need::Voyage { days: 90.0 } },
+            Goal { text: "Po rejsie wyślij 7 rakiet na 2500 km, z 25 m", need: Need::Aged { count: 7, days: 90.0, hatch: 25.0, km: 2500.0 } },
+        ],
+        // Po 180 dniach ze Stalego I zostaje 7 z 8 rakiet. Trzeba Cieklego II, Stalego II albo zapasowych rur.
+        feat: Goal { text: "Po 180 dniach rejsu wyślij 8 rakiet", need: Need::Aged { count: 8, days: 180.0, hatch: 25.0, km: 2500.0 } },
+        budget: 430.0,
+        thrifty: 295.0,
+        sea: Sea { wave: Wave { height: 2.0, period: 7.0 }, bottom: 400.0 },
+        after: Some("osiem"),
         basin: None,
     },
     Order {
@@ -357,6 +378,18 @@ impl Need {
                 if q.shots >= count && t.time - q.last >= SETTLE { return State::Done }
                 doing(0.9 * q.shots as f64 / count as f64, format!("{} z {count}, pochylenie {}°, głębokość ±{} m", q.shots.min(count), num(deg, 1), num(off, 1)))
             }
+            Need::Voyage { days } => if t.days >= days { State::Done } else if t.days > 0.0 { doing(t.days / days, format!("{} dni z {}", num(t.days, 0), num(days, 0))) } else { State::Todo },
+            Need::Aged { count, days, hatch, km } => {
+                if t.days < days { return if t.days > 0.0 { doing(0.4 * t.days / days, format!("{} dni z {}", num(t.days, 0), num(days, 0))) } else { State::Todo } }
+                let good = t.flights.iter().filter(|f| flew(f) && !lift && f.days >= days && from(f, hatch)).count();
+                let far = t.sheet.rocket.range;
+                if good > 0 && far < km { return doing(0.0, format!("zasięg {} km z {}", num(far, 0), num(km, 0))) }
+                if good >= count { return State::Done }
+                let live = t.tubes.len() - t.dead();
+                if live < count { return doing(0.0, format!("sprawne rakiety: {live}, trzeba {count}")) }
+                if good == 0 && !t.flights.iter().any(|f| f.days >= days && from(f, hatch)) { return sink(hatch) }
+                doing(0.5 + 0.5 * good as f64 / count as f64, format!("{good} z {count}"))
+            }
             Need::Passage { km, within, heard } => {
                 let q = passage(t, km, heard);
                 if q.best <= within { return State::Done }
@@ -425,6 +458,20 @@ impl Order {
                 );
                 p.boat.hover = true;
                 p.salvo.gap = 45.0;
+                let _ = p.balance();
+                p
+            }
+            "rejs" => {
+                let mut p = Project::base(
+                    self.name,
+                    Hull { diameter: 9.5, length: 72.0, plate: 0.026, steel: Steel::B, gap: 0.0, bulkheads: 6 },
+                    75.0,
+                    Grade::Standard,
+                    (2, 4, Tube { launch: Launch::Air, wet: false, pressure: 800.0 }),
+                    Rocket { diameter: 1.4, stages: vec![Stage { fuel: Fuel::Solid1, length: 5.0, burn: 55.0 }, Stage { fuel: Fuel::Solid1, length: 2.2, burn: 60.0 }], payload: 600.0, fuel_at_sea: false },
+                    [80.0, 0.5, 15.0, 100.0],
+                );
+                p.boat.hover = true;
                 let _ = p.balance();
                 p
             }

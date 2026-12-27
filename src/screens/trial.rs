@@ -88,7 +88,7 @@ impl View {
         if t.fixed && t.dummy && self.quiet > 1.5 && t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. })) { self.t.reload() }
         let t = &self.t;
         let done = self.run.as_ref().is_some_and(|r| r.medals(t).passed);
-        let news = t.events[self.told.min(t.events.len())..].iter().any(|e| match e.1 { Event::Crushed(_) => true, Event::Ended(_, f) => !t.dummy && f != Fate::Flew || t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. })) && !t.dummy, _ => false });
+        let news = t.events[self.told.min(t.events.len())..].iter().any(|e| match e.1 { Event::Crushed(_) => true, Event::Ended(_, f) => !t.dummy && f != Fate::Flew || t.tubes.iter().all(|q| matches!(q, TubeState::Empty { .. } | TubeState::Dead)) && !t.dummy, _ => false });
         // Karta czeka, az zgniecie ostatni przedzial.
         let wait = t.crushed.map_or(1.5, |c| 4.0 + ruin(c.max(t.sheet.rooms.len().saturating_sub(c + 1))) as f32);
         if self.card.is_none() && self.quiet > wait && (news || done && !self.won) {
@@ -122,13 +122,21 @@ impl View {
         r.goals.iter().zip(&r.order.goals).filter(|q| !q.0.done()).find_map(|(_, g)| match g.need {
             Need::Deep(m) | Need::Proof { depth: m, .. } => Some((m, false)),
             Need::Back(_) | Need::Dry(_) | Need::Lift(_) | Need::Deck { .. } => Some((0.0, false)),
-            Need::Exit { hatch } | Need::Range { hatch, .. } | Need::Pair { hatch, .. } | Need::Volley { hatch, .. } => Some((hatch, true)),
+            // W rejs wyplywa sie juz na glebokosci, z ktorej padnie strzal.
+            Need::Voyage { .. } => r.order.goals.iter().find_map(|g| if let Need::Aged { hatch, .. } = g.need { Some((hatch, true)) } else { None }),
+            Need::Aged { hatch, .. } | Need::Exit { hatch } | Need::Range { hatch, .. } | Need::Pair { hatch, .. } | Need::Volley { hatch, .. } => Some((hatch, true)),
             _ => None,
         })
     }
     /// Ile jest niezrobionych celow, ktore wymagaja dlugiego rejsu, i czy okret wlasnie plynie.
     fn legs(&self) -> usize { self.run.as_ref().map_or(0, |r| r.goals.iter().chain([&r.feat]).zip(r.order.goals.iter().chain([&r.order.feat])).filter(|(s, g)| !s.done() && matches!(g.need, Need::Passage { .. })).count()) }
     fn cruise(&self) -> bool { self.there() && !self.t.surfaced() && self.t.v > 0.8 * self.t.orders.speed && self.t.v > KNOT && self.legs() > 0 }
+    /// Ile dni trwa rejs w tym zadaniu i czy mozna teraz w niego wyplynac.
+    fn voyage(&self) -> Option<(f64, bool)> {
+        let days = self.run.as_ref()?.order.goals.iter().find_map(|g| if let Need::Voyage { days } = g.need { Some(days) } else { None })?;
+        let t = &self.t;
+        Some((days, t.days < 4.0 * days && t.crushed.is_none() && !t.surfaced() && self.there() && self.still() && t.depth < CREAK * t.sheet.crush && t.tubes.contains(&TubeState::Ready)))
+    }
     /// Przewija do celu albo do chwili, w ktorej dzieje sie cos waznego.
     fn skip(&mut self) {
         let (seen, start) = (self.t.events.len(), self.t.time);
@@ -190,6 +198,12 @@ fn story(t: &Trial) -> (String, Col) {
     match e {
         Event::Crushed(_) => ("Kadłub nie wytrzymał ciśnienia. Najdłuższy przedział zgniotło pierwszy, a potem pękają kolejne grodzie.".into(), RED),
         Event::Leak(_) => ("Przeciek! Woda wpada do przedziału. Wynurzaj się.".into(), RED),
+        Event::Voyage => {
+            let (all, dead) = (t.tubes.len(), t.dead());
+            let weak = t.project.rocket.stages.iter().map(|s| s.fuel).min_by(|a, b| a.data().life.total_cmp(&b.data().life)).map_or("", Fuel::name);
+            let days = num(t.days, 0);
+            if dead == 0 { (format!("Minęło {days} dni rejsu. Wszystkie rakiety są sprawne."), GREEN) } else { (format!("Minęło {days} dni rejsu. Niesprawne rakiety: {dead} z {all}, bo paliwo {weak} psuje się w rurze."), ACCENT) }
+        }
         Event::Creak if t.depth > 0.65 * t.sheet.crush => ("Kadłub trzeszczy. Do zgniecenia zostało niewiele.".into(), ACCENT),
         Event::Bottom => ("Okręt leży na dnie.".into(), RED),
         Event::Open(_) if lift => ("Winda wynosi rakietę na pokład. To trwa 4 minuty, a okręt musi stać równo.".into(), c),
@@ -249,6 +263,15 @@ pub fn show(a: &mut App, u: &mut Ui, w: f32, h: f32, dt: f32) {
         }
     }
     if u.i.key(Key::Space) && !v.paused { v.paused = true } else if u.i.key(Key::Space) { v.paused = false }
+    if v.word == "rejs" {
+        v.word.clear();
+        if let Some((days, true)) = v.voyage() {
+            v.t.voyage(days);
+            // Zapowiedz salwy liczyla tez rakiety, ktore sie zepsuly.
+            (v.veil, v.cast) = (1.0, None);
+            a.say(story(&v.t).0);
+        }
+    }
     if v.word == "projekt" { v.word.clear(); a.tab = crate::app::Tab::Design }
     if v.word == "od nowa" { v = View::new(&a.project, a.order); if a.lesson.is_some() { v.t.sea = super::lesson::SEA } }
     a.trial = Some(v);
@@ -356,6 +379,11 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
     y += 40.0 * s;
     if v.dull() { if u.button([10.0 * s, y, 205.0 * s, 34.0 * s], if v.cruise() { "Przewiń rejs" } else { "Przewiń do celu" }, false) || u.i.key(Key::F) { v.skip() } } else { u.p.frame(10.0 * s, y, 205.0 * s, 34.0 * s, 5.0 * s, 1.0 * s, alpha(u.l.edge, 0.4)); u.p.center(112.0 * s, y + 22.0 * s, "Przewiń do celu", 14.0 * s, Regular, alpha(u.l.sub, 0.5)) }
     y += 42.0 * s;
+    if let Some((days, can)) = v.voyage() {
+        let (r, name) = ([10.0 * s, y - 2.0 * s, 205.0 * s, 34.0 * s], format!("Rejs {} dni", num(days, 0)));
+        if can { if u.button(r, &name, false) { v.word = "rejs".into() } } else { u.p.frame(r[0], r[1], r[2], r[3], 5.0 * s, 1.0 * s, alpha(u.l.edge, 0.4)); u.p.center(112.0 * s, r[1] + 22.0 * s, &name, 14.0 * s, Regular, alpha(u.l.sub, 0.5)) }
+        y += 40.0 * s;
+    }
     let r = [10.0 * s, y, 205.0 * s, 42.0 * s];
     let over = u.over(r);
     if u.colored(r, if v.t.orders.blow { "Zatrzymaj szasowanie" } else { "Szasuj balast" }, true, RED, NIGHT.text) { v.t.orders.blow = !v.t.orders.blow; if v.t.orders.blow { v.aim_depth = 0.0 } }
@@ -386,7 +414,7 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
             if !lift { y = plan_salvo(v, u, x, y, w, ready.len()) }
         }
     } else {
-        u.p.wrap(x, y + 14.0 * s, w, if v.t.crushed.is_some() { "Okręt stracony." } else if v.t.queue.is_empty() { if v.t.tubes.iter().any(|q| matches!(q, TubeState::Busy { .. })) { if lift { "Winda jedzie w górę." } else { "Wyrzutnia się otwiera." } } else { "Wszystkie wyrzutnie są puste." } } else { "Salwa trwa." }, 13.5 * s, u.l.sub);
+        u.p.wrap(x, y + 14.0 * s, w, if v.t.crushed.is_some() { "Okręt stracony." } else if v.t.queue.is_empty() { if v.t.tubes.iter().any(|q| matches!(q, TubeState::Busy { .. })) { if lift { "Winda jedzie w górę." } else { "Wyrzutnia się otwiera." } } else { if v.t.dead() > 0 { "Zostały tylko niesprawne rakiety." } else { "Wszystkie wyrzutnie są puste." } } } else { "Salwa trwa." }, 13.5 * s, u.l.sub);
         if !v.t.queue.is_empty() && u.button([10.0 * s, y + 30.0 * s, 205.0 * s, 32.0 * s], "Wstrzymaj salwę", false) { v.t.queue.clear() }
         y += 66.0 * s;
     }
@@ -400,7 +428,7 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
         u.p.rect(r[0], r[1], cw, ch, 5.0 * s, if u.over(r) { u.l.edge } else { u.l.deep });
         u.p.frame(r[0], r[1], cw, ch, 5.0 * s, 1.5 * s, if on { ACCENT } else { u.l.edge });
         u.text(r[0] + 6.0 * s * small, r[1] + 13.0 * s, &v.pick.as_ref().map_or((i + 1).to_string(), |p| p.iter().position(|q| *q == i).map_or(String::new(), |k| (k + 1).to_string())), if n > 8 { 10.0 } else { 12.5 }, Bold, u.l.text);
-        let c = match v.t.tubes[i] { TubeState::Ready if v.t.queue.contains(&i) => ACCENT, TubeState::Ready => u.l.text, TubeState::Busy { .. } => ACCENT, TubeState::Empty { .. } => u.l.edge };
+        let c = match v.t.tubes[i] { TubeState::Ready if v.t.queue.contains(&i) => ACCENT, TubeState::Ready => u.l.text, TubeState::Busy { .. } => ACCENT, TubeState::Dead => RED, TubeState::Empty { .. } => u.l.edge };
         let (cx, by) = (r[0] + cw * if n > 8 { 0.5 } else { 0.64 }, r[1] + ch - 7.0 * s);
         if let TubeState::Empty { water } = v.t.tubes[i] {
             u.p.frame(cx - 5.0 * s, by - 24.0 * s, 10.0 * s, 24.0 * s, 2.0 * s, 1.2 * s, c);
@@ -409,6 +437,7 @@ fn left(v: &mut View, u: &mut Ui, b: R) {
         } else {
             u.p.rect(cx - 5.0 * s, by - 17.0 * s, 10.0 * s, 17.0 * s, 1.0 * s, c);
             u.p.tri([cx - 5.0 * s, by - 17.0 * s], [cx + 5.0 * s, by - 17.0 * s], [cx, by - 25.0 * s], 0.0, c);
+            if v.t.tubes[i] == TubeState::Dead { u.p.line([cx - 8.0 * s, by - 2.0 * s], [cx + 8.0 * s, by - 23.0 * s], 2.5 * s, u.l.text) }
         }
         if u.hit(r, &format!("Rura {}", i + 1)) {
             if let Some(p) = &mut v.pick {
@@ -484,8 +513,9 @@ pub fn clock(a: &mut App, u: &mut Ui, w: f32, h: f32) {
     for (n, r) in [("1×", 1.0), ("5×", 5.0), ("20×", 20.0)] { if u.button([bx, top, 42.0 * s, 28.0 * s], n, !v.paused && v.rate == r) { (v.rate, v.paused) = (r, false) } bx += 47.0 * s }
     if u.button([bx, top, 60.0 * s, 28.0 * s], "Pauza", v.paused) { v.paused = !v.paused }
     let t = v.t.time as i64;
+    let day = if v.t.days > 0.0 && !u.small { format!("dzień {}, ", num(v.t.days, 0)) } else { String::new() };
     let e = if tall { 266.0 * s } else { w - 278.0 * s };
-    u.right(e, top + 20.0 * s, &format!("{:02}:{:02}", t / 60, t % 60), 16.0, Medium, u.l.text);
+    u.right(e, top + 20.0 * s, &format!("{day}{:02}:{:02}", t / 60, t % 60), 16.0, Medium, u.l.text);
     if v.now > 0.0 && v.now < 0.9 {
         if tall { u.text(e + 12.0 * s, top + 20.0 * s, "zwolnione tempo", 13.0, Regular, ACCENT); } else if !u.small { u.right(e - 52.0 * s, top + 20.0 * s, "zwolnione tempo", 13.0, Regular, ACCENT) }
     }

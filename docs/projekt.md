@@ -563,10 +563,12 @@ W zleceniu 5 lekka maszyna daje 887 m słyszalności przy potrzebnych 8,6 węzł
 | # | Zlecenie | Cele | Wzorzec → budżet | Nowe | Czego uczy |
 |---|---|---|---|---|---|
 | 6 | **Osiem w rzędzie** | 8 rakiet po 1400 km z 25 m w 6 min, przechył do 3°, głębokość ±5 m, próba 200 m | 393 → 425 | stal B, dwa rzędy, automat zawisu, karta Salwa | Masa po strzale, środek masy, kolejność |
-| 7 | **Dziewięćdziesiąt dni** | Rejs 90 dni, potem co najmniej 7 z 8 rakiet sprawnych, 2000 km, 20 węzłów | 421 → 455 | Ciekłe II, trwałość | Paliwo, które czeka |
+| 7 | **Dziewięćdziesiąt dni** | 20 węzłów na 150 m, rejs 90 dni, potem 7 rakiet po 2500 km z 25 m | 402 → 430 | Ciekłe II, trwałość | Paliwo, które czeka |
 | 8 | **Szesnaście** | 16 rakiet po 2200 km z 30 m w 10 min, głębokość ±5 m, 20 węzłów, próba 210 m | 534 → 575 | wyrzutnia gazowo-parowa | Wszystko naraz |
 
-Zlecenie 6 ma dwie drogi za tę samą cenę [W]: rakieta dwustopniowa 8,5 m w kadłubie 9 m (2153 km) albo jednostopniowa 8 m w kadłubie 8,6 m (1493 km). Zlecenie 7 też: Stałe I w kadłubie 9,5 m albo Ciekłe II w 9,3 m, lżejsze o 5 t na rakietę, ale z ryzykiem wycieku.
+Zlecenie 6 ma dwie drogi za tę samą cenę [W]: rakieta dwustopniowa 8,5 m w kadłubie 9 m (2153 km) albo jednostopniowa 8 m w kadłubie 8,6 m (1493 km). Zlecenie 7 [W]: gotowiec ma Stałe I w kadłubie 9,5 m za 402 mln, a najtańszy znaleziony okręt Ciekłe II za 238 mln. Zasięg to 2500 km, bo 2000 km spełniał bez zmian okręt nr 6. Popis to 8 rakiet po 180 dniach: ze Stałego I zostaje wtedy 7 z 8, więc trzeba trwalszego paliwa albo zapasowych rur. Ciekłe I przechodzi samo zaliczenie dopiero z 12 rurami.
+
+Rejs to przycisk w próbie: okręt musi wisieć w zanurzeniu i nic nie może lecieć. Każde naciśnięcie dodaje 90 dni. Zegar próby stoi, a niesprawne rakiety są przekreślone. Które rury zawiodą, zależy tylko od ich numeru, więc ta sama próba daje ten sam wynik. Wycieku ciekłego paliwa jeszcze nie ma.
 
 Zlecenie 8 ma trzy [W]:
 

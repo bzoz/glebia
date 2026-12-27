@@ -100,6 +100,79 @@ fn spod_fali() {
     let q = wave(&build(Project::under(), 60.0, 8.0, 24.0), 45.0, 0.5);
     assert_eq!(q.medals(), Medals { passed: true, thrifty: false, feat: true });
 }
+/// Dwadziescia wezlow na 150 m, tyle rejsow po 90 dni i cala salwa.
+fn cruise(p: &Project, voyages: usize) -> Try {
+    let mut q = Try::new("rejs", p);
+    q.dive(150.0, 20.0 * KNOT);
+    q.go(200.0, |t| t.v > 19.7 * KNOT);
+    assert!(q.hatch(25.0, 5.0 * KNOT), "{}", q.t.depth);
+    for _ in 0..voyages { q.t.voyage(90.0) }
+    q.t.salvo();
+    q.rest();
+    q
+}
+fn fuel(p: &mut Project, fuel: Fuel, lengths: [f64; 2]) { for (s, l) in p.rocket.stages.iter_mut().zip(lengths) { (s.fuel, s.length) = (fuel, l) } }
+#[test]
+fn dziewiecdziesiat_dni() {
+    let p = ALL[nr("rejs")].starter();
+    let s = p.sheet();
+    println!("Rejs: cena {:.1} zasieg {:.0} predkosc {:.1} {:?}", s.price, s.rocket.range, s.speed / KNOT, s.notes);
+    assert!(s.notes.is_empty() && s.trim.abs() < 0.01);
+    let q = cruise(&p, 1);
+    assert_eq!(q.medals(), Medals { passed: true, thrifty: false, feat: false }, "{:?}", q.run);
+    assert_eq!(q.report().cause, Cause::Good);
+    // Stale I po dwoch rejsach zostawia 7 z 8 rakiet: zadanie zaliczone, Popis nie.
+    let q = cruise(&p, 2);
+    assert!(q.t.dead() == 1 && q.medals() == Medals { passed: true, thrifty: false, feat: false }, "{:?}", q.run);
+    // Ciekle II wytrzymuje i jest lzejsze, wiec okret jest tez tani.
+    let mut p = p;
+    fuel(&mut p, Fuel::Liquid2, [2.8, 1.3]);
+    pressure_of(&mut p, 500.0);
+    let q = cruise(&build(p, 60.0, 9.0, 24.0), 2);
+    assert!(q.t.dead() == 0 && q.t.sheet.price < 400.0, "{} {:?}", q.t.sheet.price, q.t.sheet.rocket);
+    assert_eq!((q.medals().passed, q.medals().feat), (true, true), "{:?}", q.run);
+}
+#[test]
+fn tani_okret_na_rejs() {
+    let mut p = ALL[nr("rejs")].starter();
+    for s in &mut p.boat.sections { match &mut s.kind { SectionKind::Reactor { kind, .. } | SectionKind::Engine { kind } => *kind = Grade::Light, _ => {} } }
+    fuel(&mut p, Fuel::Solid2, [2.6, 1.2]);
+    pressure_of(&mut p, 300.0);
+    let q = cruise(&build(p, 50.0, 8.0, 20.0), 1);
+    println!("zasieg {:.0} predkosc {:.1} trzask {:.0}", q.t.sheet.rocket.range, q.t.sheet.speed / KNOT, CREAK * q.t.sheet.crush);
+    assert_eq!(q.medals(), Medals { passed: true, thrifty: true, feat: false }, "{:?}", q.run);
+}
+#[test]
+fn zle_paliwo_psuje_sie_w_rejsie() {
+    let mut p = ALL[nr("rejs")].starter();
+    fuel(&mut p, Fuel::Liquid1, [9.0, 4.0]);
+    let _ = p.balance();
+    let mut t = ALL[nr("rejs")].trial(&p);
+    t.submerge(31.0);
+    t.voyage(90.0);
+    let dead: Vec<bool> = t.tubes.iter().map(|q| *q == TubeState::Dead).collect();
+    assert_eq!(t.dead(), 3);
+    // Niesprawna rakieta nie odpala, a drugi rejs psuje nastepne i zadnej nie naprawia.
+    t.salvo();
+    assert_eq!(t.queue.len(), 5);
+    t.queue.clear();
+    t.voyage(90.0);
+    assert!(t.dead() > 3 && dead.iter().zip(&t.tubes).all(|(d, q)| !d || *q == TubeState::Dead));
+    let r = Report::of(&t, None);
+    assert_eq!(r.cause, Cause::Quiet);
+    let q = cruise(&p, 1);
+    let r = q.report();
+    assert!(!q.run.done() && r.cause == Cause::Goal && matches!(r.owner, Some(Owner::Section(_))), "{:?} {}", r.cause, r.text());
+}
+#[test]
+fn strzaly_przed_rejsem_sie_nie_licza() {
+    let mut q = cruise(&ALL[nr("rejs")].starter(), 0);
+    assert!(q.run.goals[0].done() && !q.run.goals[1].done() && !q.run.goals[2].done());
+    q.t.voyage(90.0);
+    q.go(1.0, |_| false);
+    assert!(q.run.goals[1].done() && !q.run.goals[2].done());
+    assert!(q.report().text().contains("przed rejsem"));
+}
 #[test]
 fn strzal_z_powierzchni_nie_zalicza() {
     let mut q = Try::new("fala", &Project::under());
@@ -314,6 +387,6 @@ fn stary_zapis_wskazuje_te_same_medale() {
     let p = Progress::read(r#"{"version":1,"marks":[{"id":"zanurzenie","medals":{"passed":true}}]}"#);
     assert!(p.open(nr("korek")) && p.open(nr("kiosk")) && !p.open(nr("fala")));
     // Kolejnosc z docs/projekt.md, a kazde `after` istnieje i stoi wczesniej.
-    assert_eq!(ALL.iter().map(|o| o.id).collect::<Vec<_>>(), ["zanurzenie", "kiosk", "korek", "fala", "cisza", "osiem", "szesnascie", "daleko"]);
+    assert_eq!(ALL.iter().map(|o| o.id).collect::<Vec<_>>(), ["zanurzenie", "kiosk", "korek", "fala", "cisza", "osiem", "rejs", "szesnascie", "daleko"]);
     for (i, o) in ALL.iter().enumerate() { assert!(o.after.is_none_or(|a| nr(a) < i), "{}", o.id) }
 }

@@ -157,7 +157,7 @@ impl Scene {
         let ((x0, x1), (y0, y1)) = (span(0, w), span(1, h));
         let deck = q.ro + q.hump;
         let (tw, tl) = (t.sheet.tube[0], t.sheet.tube[1]);
-        let mouth = |i: usize| match t.tubes[i] { TubeState::Ready => false, TubeState::Busy { left, .. } => left < 3.0, TubeState::Empty { .. } => true };
+        let mouth = |i: usize| match t.tubes[i] { TubeState::Ready | TubeState::Dead => false, TubeState::Busy { left, .. } => left < 3.0, TubeState::Empty { .. } => true };
         let dents = age(t).map_or(vec![], |a| Dent::all(&t.sheet, q, 1.0, t.crushed, a));
         let before = age(t).map_or(vec![], |a| Dent::all(&t.sheet, q, 1.0, t.crushed, a - step));
         let left = |list: &[Dent], x: f64, up: bool| list.iter().find(|d| d.holds(x)).map(|d| d.left(x, up));
@@ -372,7 +372,7 @@ impl Scene {
         let pose = |e: Eye| Pose { at: [e.at[0] * k, e.at[1] * k], k, tilt: e.tilt };
         self.lids.resize(t.tubes.len(), 0.0);
         for (l, q) in self.lids.iter_mut().zip(&t.tubes) {
-            let goal = match q { TubeState::Ready => 0.0, TubeState::Busy { left, .. } => ((4.0 - left) as f32).clamp(0.0, 1.0), TubeState::Empty { .. } => 1.0 };
+            let goal = match q { TubeState::Ready | TubeState::Dead => 0.0, TubeState::Busy { left, .. } => ((4.0 - left) as f32).clamp(0.0, 1.0), TubeState::Empty { .. } => 1.0 };
             *l += (goal - *l).clamp(-1.0, 1.0) * (step as f32 * 4.0).min(1.0);
         }
         let mood = Mood {

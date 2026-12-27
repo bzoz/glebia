@@ -35,6 +35,8 @@ pub enum TubeState {
     Busy { left: f64, all: f64 },
     /// Pusta: ile ton wody juz jest w srodku.
     Empty { water: f64 },
+    /// Rakieta zepsula sie w czasie rejsu. Dalej wazy tyle samo.
+    Dead,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +82,8 @@ pub struct Flight {
     pub angle: f64,
     pub over: f64,
     pub air: f64,
+    /// Ile dni rejsu okret mial juz za soba.
+    pub days: f64,
 }
 
 /// Po ilu sekundach od pierwszego pekniecia woda zgniata przedzial odlegly o tyle grodzi: pekaja one jedna po drugiej.
@@ -109,7 +113,7 @@ impl Swing {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Open(usize), Fired(usize), Broached(usize), Ignited(usize), Ended(usize, Fate) }
+pub enum Event { Dived, Surfaced, Creak, Leak(usize), Crushed(usize), Bottom, Open(usize), Fired(usize), Broached(usize), Ignited(usize), Ended(usize, Fate), Voyage }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Hold { pub water: f64, pub hole: f64 }
@@ -164,6 +168,8 @@ pub struct Trial {
     /// Slad drogi od portu, wpis `i` to metry od `i * LEG`.
     pub trail: Vec<Leg>,
     pub swing: Swing,
+    /// Dni rejsu. Zegar proby ich nie liczy.
+    pub days: f64,
 }
 
 impl Trial {
@@ -208,6 +214,7 @@ impl Trial {
             lost: None,
             trail: vec![],
             swing: Swing::default(),
+            days: 0.0,
             project: project.clone(),
             sheet,
         };
@@ -258,6 +265,18 @@ impl Trial {
     }
     /// Cala salwa w ustalonej kolejnosci.
     pub fn salvo(&mut self) { for i in self.project.salvo.order.clone() { self.fire(i) } }
+    /// Dlugi rejs: rakiety starzeja sie w rurach. Ile sie zepsulo, mowi `Rocket::ready`, a ktore, zalezy tylko od numeru rury,
+    /// wiec drugi rejs psuje nastepne, a powtorzona proba daje to samo.
+    pub fn voyage(&mut self, days: f64) {
+        self.days += days;
+        let n = self.tubes.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|a, b| { let k = |i: usize| ((i + 1) as f64 * 0.618034).fract(); k(*a).total_cmp(&k(*b)) });
+        for &i in order.iter().take(n - self.project.rocket.ready(n as u32, self.days) as usize) { if self.tubes[i] == TubeState::Ready { self.tubes[i] = TubeState::Dead } }
+        self.say(Event::Voyage);
+    }
+    /// Ile rakiet zepsulo sie w rejsie.
+    pub fn dead(&self) -> usize { self.tubes.iter().filter(|q| **q == TubeState::Dead).count() }
     /// Dlaczego odpalenie teraz moze sie nie udac.
     pub fn warning(&self) -> Option<String> {
         let (_, _, t) = self.project.tubes()?;
@@ -489,7 +508,7 @@ impl Trial {
         let over = self.project.tubes().map_or(0.0, |q| q.2.pressure);
         Flight {
             tube: i, phase: Phase::Tube, x: self.x + x, y: -axis, vx: self.v, vy: 0.0, tilt: -angle, spin: 0.0, mass: s.mass, gimbal: 0.0, age: 0.0, top: -axis, most: 0.0, muzzle: 0.0, ignition: 0.0,
-            time: self.time, hatch: self.hatch(), speed: self.v, angle, over, air: self.air,
+            time: self.time, hatch: self.hatch(), speed: self.v, angle, over, air: self.air, days: self.days,
         }
     }
     fn launch(&mut self, i: usize, tube: &Tube, mass: f64) {

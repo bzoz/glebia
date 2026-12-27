@@ -335,6 +335,21 @@ fn lack(t: &Trial, need: Need) -> Why {
             if q.last - q.first > within { return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(q.last - q.first, 0), num(within, 0)), "Ustaw krótszy odstęp.".into()) }
             w(None, format!("Salwa miała {} z {count} strzałów.", q.shots.min(count)), if q.shots < count { "Odpal wszystkie rakiety jedną salwą.".into() } else { format!("Poczekaj {} s, aż okręt się uspokoi.", num(SETTLE, 0)) })
         }
+        Need::Voyage { days } => w(None, format!("Rejs trwał {} dni, a ma trwać {}.", num(t.days, 0), num(days, 0)), "Zanurz się i wybierz rejs.".into()),
+        Need::Aged { count, days, hatch, km } => {
+            if t.tubes.len() < count { return w(tubes(t), format!("Okręt ma za mało wyrzutni: {} z {count}.", t.tubes.len()), "Dodaj kolumny albo drugi rząd.".into()) }
+            if far < km { return short(km) }
+            if t.days < days { return w(None, format!("Rakiety mają lecieć po {} dniach rejsu, a minęło {}.", num(days, 0), num(t.days, 0)), "Najpierw rejs, potem strzały.".into()) }
+            let live = t.project.rocket.ready(t.tubes.len() as u32, days) as usize;
+            if live < count {
+                // Psuje sie najmniej trwale paliwo.
+                let weak = t.project.rocket.stages.iter().map(|s| s.fuel).min_by(|a, b| a.data().life.total_cmp(&b.data().life)).map_or("", Fuel::name);
+                return w(tubes(t), format!("Po {} dniach działa {live} z {} rakiet, a trzeba {count}.", num(days, 0), t.tubes.len()), format!("Paliwo {weak} za szybko się psuje. Weź trwalsze albo dodaj wyrzutnie."));
+            }
+            if t.flights.iter().any(|f| f.days < days) { return w(None, "Część rakiet poleciała przed rejsem.".into(), "Najpierw rejs, potem strzały.".into()) }
+            let good = t.flights.iter().filter(|f| flew(f) && from(f, hatch)).count();
+            shallow(hatch).unwrap_or_else(|| if t.flights.is_empty() { none() } else { w(None, format!("Poleciało {good} z {count} rakiet."), "Odpal następne.".into()) })
+        }
         Need::Passage { km, within, heard } => {
             let way = passage(t, km, heard);
             let pace = km * 1e3 / within;
