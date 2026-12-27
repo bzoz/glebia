@@ -206,8 +206,8 @@ impl Sheet {
         if over > RHO * ballast * 0.98 { note(true, Owner::Hull, format!("Okręt jest za ciężki o {} t. Zatonie w porcie.", crate::ui::num(over - RHO * ballast, 0))) }
         else if over > 2.0 { note(false, Owner::Hull, format!("W zanurzeniu będzie za ciężki o {} t.", crate::ui::num(over, 0))) }
         else if over < -2.0 { note(false, Owner::Hull, format!("Za lekki o {} t, nie zanurzy się.", crate::ui::num(-over, 0))) }
-        if bg < 0.0 { note(true, Owner::Hull, "Środek ciężkości jest za wysoko. Okręt się przewróci.".into()) }
-        else if bg < 0.15 { note(false, Owner::Hull, "Może się przewrócić: środek ciężkości jest prawie na środku wyporu.".into()) }
+        if bg < 0.0 { note(true, Owner::Hull, "Środek ciężkości jest za wysoko i okręt się przewróci. Poszerz kadłub.".into()) }
+        else if bg < 0.15 { note(false, Owner::Hull, "Może się przewrócić: środek ciężkości jest prawie na środku wyporu. Poszerz kadłub.".into()) }
         if bg > 0.0 && trim.abs() > 1f64.to_radians() {
             note(false, Owner::Hull, format!("Zawiśnie {} w dół o {}°.", if trim > 0.0 { "dziobem" } else { "rufą" }, crate::ui::num(trim.abs().to_degrees(), 0)));
         }

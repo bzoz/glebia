@@ -30,11 +30,12 @@ impl Player {
         t.orders.speed = (kn * KNOT).min(t.sheet.speed);
     }
 }
-fn play(id: &str) {
+fn play(id: &str) { sail(id, ALL.iter().find(|o| o.id == id).unwrap().starter()) }
+fn sail(id: &str, boat: Project) {
     let i = ALL.iter().position(|o| o.id == id).unwrap();
     let o = &ALL[i];
     let mut p = Player { a: App::new(), log: vec![] };
-    p.a.open(o.starter());
+    p.a.open(boat);
     p.a.take(Some(i));
     p.a.go(Tab::Trial);
     p.frame(&Input::default(), 0.001);
@@ -131,4 +132,49 @@ fn olow_podpowiadany_gdy_pomoze() {
     }
     println!("pomoze {yes}, nie pomoze {no}");
     assert!(yes > 5 && no > 5);
+}
+/// Budowniczy zaczyna od pierwszego okretu i robi tylko to, o co prosza uwagi i zolte wiersze w projekcie.
+fn build(o: &Order) -> (Project, Vec<String>) {
+    let mut p = Project::first();
+    let mut log = vec![];
+    let _ = p.balance();
+    for _ in 0..400 {
+        let s = p.sheet();
+        let w = o.wants(&p, &s);
+        let miss = w.iter().find(|w| !w.ok && w.name != "Koszt");
+        let note = s.notes.iter().find(|n| n.block).or(s.notes.iter().find(|_| miss.is_none()));
+        let what = note.map(|n| n.text.clone()).or(miss.map(|w| w.name.to_string()));
+        let Some(what) = what else { break };
+        let tag: String = what.chars().take(16).collect();
+        if log.last() != Some(&tag) { log.push(tag) }
+        let need = o.goals.iter().find_map(|g| match g.need { Need::Volley { count, .. } | Need::Deck { count, .. } | Need::Aged { count, .. } | Need::Hole { count, .. } => Some(count as u32), Need::Pair { .. } => Some(2), _ => None }).unwrap_or(1);
+        let load = o.goals.iter().find_map(|g| if let Need::Deck { payload, .. } = g.need { Some(payload) } else { None }).unwrap_or(500.0);
+        if what.starts_with("Przedziały") { p.boat.hull.length = (p.boat.hull.length - s.free + 1.0).ceil() }
+        else if what == "Rakiety" { for q in &mut p.boat.sections { if let SectionKind::Tubes { columns, rows, .. } = &mut q.kind { (*rows, *columns) = if need > 10 { (2, need.div_ceil(2)) } else { (1, need) } } } p.salvo.order = (0..need as usize).collect() }
+        else if what == "Wyrzut" { for q in &mut p.boat.sections { if let SectionKind::Tubes { tube, .. } = &mut q.kind { if tube.launch != Launch::Lift && w.iter().any(|w| w.value.contains("za słaby")) { if tube.pressure < 900.0 || tube.launch == Launch::Gas { tube.pressure += 50.0 } else { tube.launch = Launch::Gas } } else { tube.launch = if tube.launch == Launch::Lift { Launch::Air } else { Launch::Lift } } } } }
+        else if what.starts_with("Bez ") { p.boat.hull.plate += 0.002; if p.boat.hull.plate > 0.034 { if p.boat.hull.steel == Steel::A { p.boat.hull.steel = Steel::B; p.boat.hull.plate = 0.02 } else if p.boat.hull.steel == Steel::B { p.boat.hull.steel = Steel::C; p.boat.hull.plate = 0.022 } } }
+        else if what == "Zasięg" { let n = p.rocket.stages.len(); let q = p.rocket.stages.iter_mut().min_by(|a, b| a.length.total_cmp(&b.length)).unwrap(); if q.length < 4.5 { q.length += 0.5 } else if n < 3 { let l = p.rocket.stages[0]; p.rocket.stages.push(Stage { length: 1.5, ..l }) } else { p.rocket.diameter += 0.1; if p.rocket.diameter > 2.4 { break } } }
+        else if what == "Ładunek" { p.rocket.payload = load }
+        else if what == "Prędkość" || what == "Słychać z" { let quiet = what == "Słychać z"; for q in &mut p.boat.sections { match &mut q.kind { SectionKind::Reactor { kind, heat } => if quiet { *kind = Grade::Quiet } else { *heat += 10.0 }, SectionKind::Engine { kind } if quiet => *kind = Grade::Quiet, _ => {} } } if quiet && log.iter().filter(|l| *l == "Słychać z").count() > 6 { break } }
+        else if what == "Kiosk do lodu" { p.boat.sail_ice = true }
+        else if what.starts_with("Sprawne") { for q in &mut p.rocket.stages { q.fuel = Fuel::Solid1 } }
+        else if what.contains("Poszerz") { p.boat.hull.diameter += 0.5 }
+        else if what.starts_with("Silnik") { for q in &mut p.rocket.stages { q.burn -= 2.0 } }
+        else if what.starts_with("Wyrzut za") { for q in &mut p.boat.sections { if let SectionKind::Tubes { tube, .. } = &mut q.kind { tube.pressure -= 25.0 } } }
+        else if what.starts_with("Powietrza") || what.starts_with("Z próbnej") { for q in &mut p.boat.bilge { if let DeviceKind::Air { volume } = &mut q.kind { *volume += 5.0 } } }
+        else if what.starts_with("Po salwie") { for q in &mut p.boat.bilge { if let DeviceKind::Compensation { volume, .. } = &mut q.kind { *volume += 20.0 } } }
+        else if p.balance().is_err() { p.boat.hull.length += 2.0 }
+    }
+    (p, log)
+}
+#[test]
+fn budowa_z_samych_podpowiedzi() {
+    // Reszta zadan wymaga wiecej wyczucia niz podnoszenie jednego suwaka: lzejszego paliwa, tanszej stali, spokojniejszej salwy.
+    for id in ["zanurzenie", "kiosk", "korek", "fala", "cisza", "lod"] {
+        let o = ALL.iter().find(|o| o.id == id).unwrap();
+        let (p, log) = build(o);
+        let s = p.sheet();
+        assert!(s.notes.is_empty() && o.wants(&p, &s).iter().all(|w| w.ok), "{id}: {log:?}");
+        sail(id, p);
+    }
 }

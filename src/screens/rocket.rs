@@ -198,7 +198,7 @@ fn right(a: &mut App, u: &mut Ui, b: R) {
     let e = u.text(x, y0 + 80.0 * s, &num(q.range, 0), 46.0, Bold, u.l.text);
     u.text(e + 10.0 * s, y0 + 80.0 * s, "km", 20.0, Regular, u.l.sub);
     let top = y0 + 120.0 * s;
-    let mut y = super::orders::wants(a, u, x, top, wide, &["Zasięg", "Ładunek", "Wyrzut", "Koszt"]);
+    let mut y = super::orders::wants(a, u, x, top, wide, &["Zasięg", "Ładunek", "Wyrzut", "Sprawne po rejsie", "Koszt"]);
     if y > top { y += 14.0 * s }
     let rows = [
         ("Zapas prędkości", format!("{} m/s", num(q.dv, 0))),

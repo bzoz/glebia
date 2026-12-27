@@ -249,6 +249,11 @@ fn shot(t: &Trial, f: &Flight) -> Why {
         let more = (most > f.over && ok(&|t| press(t, most))).then(|| up(edge(most, f.over, |p| ok(&|t| press(t, p))), 10.0));
         let at = |h: f64| ok(&|t| t.depth = axis(t, h));
         let less = (f.hatch > 1.0 && at(0.5)).then(|| down(edge(0.5, f.hatch, at), 1.0)).filter(|h| *h >= 1.0);
+        // Wczesniejsze strzaly z tej samej salwy wyszly, a ten nie, bo okret opadl: winna jest glebokosc, nie wyrzut.
+        if let Some(q) = t.flights.iter().find(|q| q.time < f.time && f.time - q.time < 900.0 && good(q) && f.hatch - q.hatch > 3.0 && (f.hatch - q.hatch > 20.0 || at(q.hatch))) {
+            return why(Cause::Weak, device(t, |k| matches!(k, DeviceKind::Compensation { .. })), format!("W czasie salwy okręt opadł o {}, a z {deep} rakieta nie daje rady wylecieć.", m(f.hatch - q.hatch)),
+                if f.speed < 2.0 { "Płyń 4 w. lub szybciej, wtedy pomagają stery. Możesz też wydłużyć odstęp." } else { "Wydłuż odstęp albo daj mocniejszą pompę kompensacji." });
+        }
         let hint = match (more, less) {
             (Some(p), Some(h)) => format!("Podnieś nadciśnienie do {} albo podejdź na {}.", mpa(p), m(h)),
             (Some(p), None) => format!("Podnieś nadciśnienie do {}.", mpa(p)),
@@ -340,7 +345,7 @@ fn lack(t: &Trial, need: Need) -> Why {
             if deg > pitch { return w(None, format!("W czasie salwy okręt pochylił się o {}°, a wolno o {}°.", num(deg, 1), num(pitch, if pitch < 1.0 { 1 } else { 0 })), "Zmień kolejność strzałów albo wydłuż odstęp.".into()) }
             if off > drift {
                 let comp = device(t, |k| matches!(k, DeviceKind::Compensation { .. }));
-                return w(comp, format!("W czasie salwy głębokość zmieniła się o {}, a wolno o {}.", m(off), num(drift, 0)), if t.v < 2.0 { "Płyń 4 w. lub szybciej, wtedy pomagają stery. Możesz też wydłużyć odstęp.".into() } else if q.low - q.depth >= off { "Wydłuż odstęp albo daj mocniejszą pompę kompensacji.".into() } else { "Płyń odrobinę szybciej, wtedy pomagają stery.".into() });
+                return w(comp, format!("W czasie salwy głębokość zmieniła się o {} m, a wolno o {}.", num(up(off, 0.1), 1), num(drift, 0)), if t.v < 2.0 { "Płyń 4 w. lub szybciej, wtedy pomagają stery. Możesz też wydłużyć odstęp.".into() } else if q.low - q.depth >= off { "Wydłuż odstęp albo daj mocniejszą pompę kompensacji.".into() } else { "Płyń odrobinę szybciej, wtedy pomagają stery.".into() });
             }
             if q.last - q.first > within { return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(q.last - q.first, 0), num(within, 0)), "Ustaw krótszy odstęp.".into()) }
             w(None, format!("Salwa miała {} z {count} strzałów.", q.shots.min(count)), if q.shots < count { "Odpal wszystkie rakiety jedną salwą.".into() } else { format!("Poczekaj {} s, aż okręt się uspokoi.", num(SETTLE, 0)) })
@@ -375,7 +380,7 @@ fn lack(t: &Trial, need: Need) -> Why {
             let good: Vec<&Flight> = t.flights.iter().filter(|f| flew(f)).collect();
             if good.len() >= count {
                 let took = good[good.len() - 1].time - good[good.len() - count].time;
-                return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(took, 0), num(within, 0)), "Odpal wszystkie jedną salwą.".into())
+                return w(None, format!("Salwa trwała {} s, a trzeba zmieścić się w {}.", num(took, 0), num(within, 0)), if t.project.tubes().is_some_and(|q| q.2.launch == Launch::Lift) { "Winda wynosi je po jednej. Weź wyrzut powietrzem albo gazem." } else { "Odpal wszystkie jedną salwą." }.into())
             }
             w(None, format!("Z przerębla poleciało {} z {count} rakiet.", good.len()), "Stój w przeręblu i odpal całą salwę.".into())
         }

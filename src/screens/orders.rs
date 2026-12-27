@@ -122,7 +122,7 @@ pub fn wants(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32, only: &[&str])
         if u.hit([x, y - 15.0 * s, wide, 21.0 * s], q.name) {
             a.pick(Some(q.owner));
             // Zasieg i ladunek zmienia sie tylko w rakiecie, a o cenie decyduje okret.
-            match q.name { "Zasięg" | "Ładunek" => a.go(Tab::Rocket), "Koszt" => a.go(Tab::Design), _ => {} }
+            match q.name { "Zasięg" | "Ładunek" | "Wyrzut" | "Sprawne po rejsie" => a.go(Tab::Rocket), "Koszt" => a.go(Tab::Design), _ => {} }
         }
         y += 21.0 * s;
     }

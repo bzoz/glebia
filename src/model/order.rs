@@ -1,7 +1,7 @@
 //! Zamowienia: cele, budzet, medale i postep gracza. Czesc 5 z docs/projekt.md.
 //! Cele czyta sie z samej proby (`Trial`), wiec wynik nie zalezy od tego, jak czesto ekran pyta.
 
-use super::{boat::{Owner, Sheet}, shot::Wave, trial::*, *};
+use super::{boat::{Owner, Sheet}, shot::{eject, Wave}, trial::*, *};
 use crate::ui::num;
 
 /// Ile metrow moze zabraknac do glebokosci z celu. Automat dochodzi do zadanej glebokosci powoli,
@@ -334,7 +334,7 @@ impl Need {
         // Dopoki okret nie zszedl dosc gleboko, licza sie metry pokrywy.
         let sink = |want: f64| {
             let h = t.hatch();
-            if h < 0.0 { State::Todo } else if h < want - SLACK { doing(0.5 * h / want, format!("pokrywa na {} m z {}", num(h, 0), num(want, 0))) } else { doing(0.5, format!("pokrywa na {} m, można strzelać", num(h, 0))) }
+            if h < 0.0 { State::Todo } else if h < want - SLACK { doing(0.5 * h / want, format!("pokrywa na {} m z {}", num(h, 0), num(want, 0))) } else { doing(0.5, format!("pokrywa na {} m, głębokość dobra", num(h, 0))) }
         };
         match *self {
             Need::Deep(m) => {
@@ -492,7 +492,11 @@ impl Order {
     pub fn wants(&self, p: &Project, s: &Sheet) -> Vec<Want> {
         let (mut calm, mut dry, mut knots, mut count, mut km, mut load, mut ice, mut lift, mut wet) = (0f64, 0f64, 0f64, 0, 0f64, 0f64, false, false, false);
         let mut quiet: Option<(f64, f64)> = None;
+        let mut aged: Option<(usize, f64)> = None;
+        let mut from = 0f64;
         for g in &self.goals {
+            if let Need::Range { hatch, .. } | Need::Pair { hatch, .. } | Need::Volley { hatch, .. } | Need::Aged { hatch, .. } = g.need { from = from.max(hatch) }
+            if let Need::Aged { count: n, days, .. } = g.need { aged = Some((n, days)) }
             match g.need {
                 Need::Deep(m) | Need::Back(m) | Need::Dry(m) | Need::Under { depth: m, .. } => dry = dry.max(m),
                 Need::Proof { depth, knots: k } => (calm, knots) = (calm.max(depth), knots.max(k)),
@@ -501,13 +505,15 @@ impl Order {
                 Need::Range { km: m, .. } => (wet, count, km) = (true, count.max(1), km.max(m)),
                 Need::Pair { .. } => (wet, count) = (true, count.max(2)),
                 Need::Volley { count: n, km: m, .. } | Need::Aged { count: n, km: m, .. } => (wet, count, km) = (true, count.max(n), km.max(m)),
-                Need::Hole { count: n, km: m, .. } => (count, km) = (count.max(n), km.max(m)),
+                // Winda wynosi rakiete co cztery minuty, wiec w przereblu nie zdazy.
+                Need::Hole { count: n, km: m, .. } => (wet, count, km) = (true, count.max(n), km.max(m)),
                 Need::Passage { km: m, within, heard } => {
                     let pace = m * 1e3 / within;
                     knots = knots.max(pace / KNOT);
                     if heard.is_finite() { quiet = Some((pace, heard)) }
                 }
                 Need::Crack { .. } => ice = true,
+                Need::Hops { .. } | Need::Exit { .. } => wet = true,
                 _ => {}
             }
         }
@@ -526,11 +532,18 @@ impl Order {
             add("Słychać z", format!("{} m, wolno {}", num(m.ceil(), 0), num(heard, 0)), m <= heard, engine);
         }
         if count > 0 { add("Rakiety", of(s.tubes.len() as f64, count as f64, ""), s.tubes.len() >= count, tubes) }
+        if let Some((n, days)) = aged { let k = p.rocket.ready(s.tubes.len() as u32, days) as usize; add("Sprawne po rejsie", of(k as f64, n as f64, ""), k >= n, tubes) }
         if km > 0.0 { add("Zasięg", of(s.rocket.range.floor(), km, " km"), s.rocket.range >= km, tubes) }
         if load > 0.0 { add("Ładunek", of(p.rocket.payload, load, " kg"), p.rocket.payload >= load, tubes) }
         if let Some((_, _, t)) = p.tubes() {
             if lift && t.launch != Launch::Lift { add("Wyrzut", "potrzebna winda".into(), false, tubes) }
             if wet && t.launch == Launch::Lift { add("Wyrzut", "powietrze albo gaz".into(), false, tubes) }
+            // Ten sam prog co na ekranie rakiety: 5 m/s przy zaplonie.
+            if from > 0.0 && t.launch != Launch::Lift {
+                let q = eject(&s.slug, from, t.pressure, 0.0, &self.sea.wave);
+                let ok = q.out && q.ignition >= 5.0;
+                add("Wyrzut", if ok { format!("z {} m wyjdzie", num(from, 0)) } else { format!("z {} m za słaby", num(from, 0)) }, ok, tubes);
+            }
         }
         if ice { add("Kiosk do lodu", if p.boat.sail_ice { "jest" } else { "brak" }.into(), p.boat.sail_ice, Owner::Hull) }
         add("Koszt", format!("{} mln, budżet {}", num(s.price, 0), num(self.budget, 0)), self.affordable(s.price), engine);
