@@ -119,7 +119,11 @@ pub fn wants(a: &mut App, u: &mut Ui, x: f32, y0: f32, wide: f32, only: &[&str])
         if n == 0 { u.text(x, y, "Wymagania zadania", 15.0, Bold, u.l.text); y += 23.0 * s }
         u.p.disc(x + 5.0 * s, y - 4.5 * s, 4.0 * s, if q.ok { GREEN } else { ACCENT });
         u.row(x + 19.0 * s, y, wide - 19.0 * s, q.name, &q.value, if q.ok { u.l.text } else { ACCENT });
-        if u.hit([x, y - 15.0 * s, wide, 21.0 * s], q.name) { a.pick(Some(q.owner)) }
+        if u.hit([x, y - 15.0 * s, wide, 21.0 * s], q.name) {
+            a.pick(Some(q.owner));
+            // Zasieg i ladunek zmienia sie tylko w rakiecie, a o cenie decyduje okret.
+            match q.name { "Zasięg" | "Ładunek" => a.go(Tab::Rocket), "Koszt" => a.go(Tab::Design), _ => {} }
+        }
         y += 21.0 * s;
     }
     y

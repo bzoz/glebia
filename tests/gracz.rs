@@ -90,3 +90,26 @@ fn slaby_okret_wraca_do_projektu() {
     p.click("Popraw okręt");
     assert!(p.a.tab == Tab::Design);
 }
+/// Stukniecie w wymaganie otwiera ekran, na ktorym da sie je poprawic.
+#[test]
+fn wymaganie_prowadzi_do_suwaka() {
+    let mut p = Player { a: App::new(), log: vec![] };
+    p.a.open(Project::first());
+    p.a.take(Some(ALL.iter().position(|o| o.id == "daleko").unwrap()));
+    let tap = |p: &mut Player, name: &str| {
+        let r = p.a.marks.iter().find(|m| m.1 == name).unwrap_or_else(|| panic!("brak {name}")).0;
+        let mut i = Input { mouse: [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0], left: true, pressed: true, ..Default::default() };
+        p.frame(&i, 0.001);
+        (i.left, i.pressed, i.released) = (false, false, true);
+        p.frame(&i, 0.001);
+        p.frame(&Input::default(), 0.001);
+    };
+    p.a.go(Tab::Design);
+    p.wait(0.2);
+    tap(&mut p, "Rakiety");
+    assert!(p.a.tab == Tab::Design && p.find("Kolumny").is_some());
+    tap(&mut p, "Zasięg");
+    assert!(p.a.tab == Tab::Rocket && p.find("Długość paliwa").is_some());
+    tap(&mut p, "Koszt");
+    assert!(p.a.tab == Tab::Design && p.find("Moc cieplna").is_some());
+}
